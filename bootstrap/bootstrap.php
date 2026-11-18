@@ -28,6 +28,8 @@ class erLhcoreClassExtensionLhctelegram
             'instanceCreated'
         ));
 
+        $dispatcher->listen('chat.dynamic_array', \LiveHelperChatExtension\lhctelegram\providers\SmartiVisitorContext::class . '::populate');
+
         $dispatcher->listen('chat.incoming_dynamic_array', array(
             $this,'incomingChatDynamicArray')
         );

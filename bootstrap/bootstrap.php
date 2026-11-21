@@ -29,6 +29,8 @@ class erLhcoreClassExtensionLhctelegram
         ));
 
         $dispatcher->listen('chat.dynamic_array', \LiveHelperChatExtension\lhctelegram\providers\SmartiVisitorContext::class . '::populate');
+        $dispatcher->listen('chat.genericbot_get_trigger_click', \LiveHelperChatExtension\lhctelegram\providers\SmartiConsent::class . '::onTriggerClick');
+        $dispatcher->listen('chat.before_msg_user_saved', \LiveHelperChatExtension\lhctelegram\providers\SmartiConsent::class . '::beforeVisitorMessageSaved');
 
         $dispatcher->listen('chat.incoming_dynamic_array', array(
             $this,'incomingChatDynamicArray')

@@ -1661,7 +1661,7 @@ class TelegramLiveHelperChatOperator {
                     continue;
                 }
                 if ((int)$tchat->chat_id !== (int)$chat->id) {
-                    if ($retryTopic !== null) {
+                    if ($retryTopic !== null || !empty($params['existing_chat_only'])) {
                         continue;
                     }
                     $tchat->chat_id = (int)$chat->id;
@@ -1723,7 +1723,28 @@ class TelegramLiveHelperChatOperator {
 
     public static function triggerClicked($params)
     {
-        // Callback and visitor events share one ordered, deduplicated delivery path.
+        $chat = $params['chat'];
+        if ((string)($params['payload'] ?? '') === '2087' && (int)$chat->gbot_id === 121 && (int)$chat->iwh_id === 0
+            && \erLhcoreClassModule::getModuleName() === 'genericbot' && \erLhcoreClassModule::getCurrentView() === 'buttonclicked') {
+            // buttonclicked finishes FastCGI and exits before LHC's normal finish-request callbacks.
+            $chatId = (int)$chat->id;
+            $directory = getcwd();
+            register_shutdown_function(static function () use ($chatId, $directory) {
+                try {
+                    if ($directory !== false) {
+                        chdir($directory);
+                    }
+                    $chat = \erLhcoreClassModelChat::fetch($chatId, false);
+                    if ($chat) {
+                        self::messageAdded(['chat' => $chat, 'existing_chat_only' => true]);
+                    }
+                } catch (\Throwable $error) {
+                    error_log('Telegram consent mirror failed for chat ' . $chatId . ' (' . get_class($error) . ')');
+                }
+            });
+            return;
+        }
+
         self::messageAdded($params);
     }
 

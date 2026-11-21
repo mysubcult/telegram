@@ -15,6 +15,7 @@ class TelegramLiveHelperChatOperator {
         $dispatcher->listen('chat.validate_external_reply', TelegramReplyHistory::class . '::validateExternalReply');
         $dispatcher->listen('chat.delete', self::class . '::deleteChat');
         $dispatcher->listen('chat.close', self::class . '::closeChat');
+        $dispatcher->listen('chat.workflow', TelegramTopicRetry::class . '::runDue');
         $dispatcher->listen('chat.chat_started', self::class . '::chatStarted');
         $dispatcher->listen('chat.web_add_msg_admin', self::class . '::messageAddedAdmin');
         $dispatcher->listen('chat.before_auto_responder_msg_saved', self::class . '::messageAddedResponder');
@@ -105,7 +106,7 @@ class TelegramLiveHelperChatOperator {
             ]);
 
             if (!$sendData->isOk()) {
-                \erLhcoreClassLog::write('editForumTopic ['.$sendData->getErrorCode().']'. $sendData->getDescription(),
+                \erLhcoreClassLog::write(self::redactTelegramBotTokens('editForumTopic ['.$sendData->getErrorCode().']'. $sendData->getDescription()),
                     \ezcLog::SUCCESS_AUDIT,
                     array(
                         'source' => 'lhc',
@@ -540,7 +541,7 @@ class TelegramLiveHelperChatOperator {
             }
 
             if ($isVoiceRecording) {
-                \erLhcoreClassLog::write('SendVoice rejected ['.$sendData->getErrorCode().'] '. $sendData->getDescription() . ', sending as audio',
+                \erLhcoreClassLog::write(self::redactTelegramBotTokens('SendVoice rejected ['.$sendData->getErrorCode().'] '. $sendData->getDescription() . ', sending as audio'),
                     \ezcLog::SUCCESS_AUDIT,
                     array(
                         'source' => 'lhc',
@@ -564,7 +565,7 @@ class TelegramLiveHelperChatOperator {
             }
 
             if ($isStickerCandidate) {
-                \erLhcoreClassLog::write('SendSticker rejected ['.$sendData->getErrorCode().'] '. $sendData->getDescription() . ', retrying fallback',
+                \erLhcoreClassLog::write(self::redactTelegramBotTokens('SendSticker rejected ['.$sendData->getErrorCode().'] '. $sendData->getDescription() . ', retrying fallback'),
                     \ezcLog::SUCCESS_AUDIT,
                     array(
                         'source' => 'lhc',
@@ -591,7 +592,7 @@ class TelegramLiveHelperChatOperator {
                 }
             }
 
-            \erLhcoreClassLog::write('SendFile ['.$sendData->getErrorCode().']'. $sendData->getDescription(),
+            \erLhcoreClassLog::write(self::redactTelegramBotTokens('SendFile ['.$sendData->getErrorCode().']'. $sendData->getDescription()),
                 \ezcLog::SUCCESS_AUDIT,
                 array(
                     'source' => 'lhc',
@@ -606,7 +607,7 @@ class TelegramLiveHelperChatOperator {
             // deliver as a link message so the operator still receives the file and can download it.
             return self::sendTelegramChatFileAsLinkMessage($tchat, $file, $caption, $disableNotification, $params, $msg, $topicContext, 'api_failed');
         } catch (\Exception $e) {
-            \erLhcoreClassLog::write('SendFile exception '.$e->getMessage(),
+            \erLhcoreClassLog::write(self::redactTelegramBotTokens('SendFile exception '.$e->getMessage()),
                 \ezcLog::SUCCESS_AUDIT,
                 array(
                     'source' => 'lhc',
@@ -728,7 +729,7 @@ class TelegramLiveHelperChatOperator {
         } catch (\Throwable $e) {
             self::closeTelegramResources($data);
             self::$lastTelegramSendResponses = array();
-            \erLhcoreClassLog::write('Telegram request exception ' . $e->getMessage(), \ezcLog::SUCCESS_AUDIT, array('source' => 'lhc', 'category' => 'telegram_exception', 'line' => __LINE__, 'file' => __FILE__));
+            \erLhcoreClassLog::write(self::redactTelegramBotTokens('Telegram request exception ' . $e->getMessage()), \ezcLog::SUCCESS_AUDIT, array('source' => 'lhc', 'category' => 'telegram_exception', 'line' => __LINE__, 'file' => __FILE__));
             return new \Longman\TelegramBot\Entities\ServerResponse(array('ok' => false, 'error_code' => 500, 'description' => 'Telegram request failed'));
         }
 
@@ -747,7 +748,7 @@ class TelegramLiveHelperChatOperator {
             } catch (\Throwable $e) {
                 self::closeTelegramResources($data);
                 self::$lastTelegramSendResponses = array();
-                \erLhcoreClassLog::write('Telegram reply fallback exception ' . $e->getMessage(), \ezcLog::SUCCESS_AUDIT, array('source' => 'lhc', 'category' => 'telegram_exception', 'line' => __LINE__, 'file' => __FILE__));
+                \erLhcoreClassLog::write(self::redactTelegramBotTokens('Telegram reply fallback exception ' . $e->getMessage()), \ezcLog::SUCCESS_AUDIT, array('source' => 'lhc', 'category' => 'telegram_exception', 'line' => __LINE__, 'file' => __FILE__));
                 return new \Longman\TelegramBot\Entities\ServerResponse(array('ok' => false, 'error_code' => 500, 'description' => 'Telegram reply fallback failed'));
             }
         }
@@ -1402,6 +1403,9 @@ class TelegramLiveHelperChatOperator {
             $sendData = self::sendTelegramMessageWithSplit($data, $msg, $tchat, $topicContext);
 
             if (!$sendData->isOk()) {
+                if (self::deferRateLimit($sendData, $tchat, $chat, 'messages')) {
+                    return false;
+                }
                 // Topic deleted in Telegram ("message thread not found" / TOPIC_DELETED): post the chat into a new one
                 if (self::reopenDeletedTopic($tchat, $chat, $sendData)) {
                     return false;
@@ -1448,9 +1452,15 @@ class TelegramLiveHelperChatOperator {
         return true;
     }
 
+    private static function redactTelegramBotTokens($message)
+    {
+        // Telegram puts the credential in the path, also included in cURL and file-download errors.
+        return preg_replace('~[0-9]+(?::|%(?:25)*3a)[a-z0-9_-]{20,}~i', '[redacted]', (string)$message);
+    }
+
     public static function logTopicError($text, $chatId)
     {
-        \erLhcoreClassLog::write($text,
+        \erLhcoreClassLog::write(self::redactTelegramBotTokens($text),
             \ezcLog::SUCCESS_AUDIT,
             array(
                 'source' => 'lhc',
@@ -1568,11 +1578,74 @@ class TelegramLiveHelperChatOperator {
             && abs((int)$msg->time - (int)$previous->time) <= 120;
     }
 
-    public static function messageAdded($params)
+    private static function deferRateLimit($response, $tchat, $chat, $phase)
+    {
+        if ((int)$response->getErrorCode() !== 429) {
+            return false;
+        }
+        $parameters = $response->getParameters();
+        $wait = max(1, (int)($parameters['retry_after'] ?? 1));
+        return TelegramTopicRetry::defer($tchat->id, $chat->id, $phase, $wait);
+    }
+
+    private static function createOperatorTopic($tchat, $chat, $phase)
+    {
+        $bot = $tchat->bot;
+        $department = TelegramTopicIcons::departmentForChat($bot, $chat);
+        $title = TelegramTopicIcons::topicPrefix($bot, $department) . ' ' . $chat->nick . ' #' . $chat->id
+            . ($chat->ip != '' ? ' | ' . $chat->ip : '')
+            . ($chat->country_code != '' ? ' | ' . strtoupper($chat->country_code) : '')
+            . ($chat->referrer != '' ? ' | ' . ltrim($chat->referrer, '/') : '')
+            . (is_object($chat->online_user) && $chat->online_user->page_title != '' ? ' | ' . $chat->online_user->page_title : '');
+        $response = \Longman\TelegramBot\Request::send('createForumTopic', TelegramTopicIcons::addIcon($bot, $department, [
+            'chat_id' => $bot->group_chat_id,
+            'name' => mb_substr($title, 0, 128),
+        ]));
+        if ($response->isOk()) {
+            $tchat->tchat_id = $response->getResult()->getMessageThreadId();
+            $tchat->updateThis(['update' => ['tchat_id']]);
+            return true;
+        }
+        if (!self::deferRateLimit($response, $tchat, $chat, $phase)) {
+            self::logTopicError('createForumTopic [' . $response->getErrorCode() . '] ' . $response->getDescription(), $chat->id);
+        }
+        return false;
+    }
+
+    public static function retryDeferredTopic($tchatId, $chatId)
+    {
+        $namespace = 'topic_drain_' . $tchatId;
+        if (!self::acquireTelegramMessageLock($tchatId, $namespace, 0)) {
+            return;
+        }
+        try {
+            // Claim after taking the same lock as live events. Another poll may already have sent it.
+            $phase = TelegramTopicRetry::claimDue($tchatId, $chatId);
+            if (!$phase) {
+                return;
+            }
+            $tchat = \erLhcoreClassModelTelegramChat::fetch($tchatId, false);
+            $chat = \erLhcoreClassModelChat::fetch($chatId, false);
+            if (!$chat || !$tchat || (int)$tchat->chat_id !== (int)$chatId || (int)$tchat->type !== 1
+                || !$tchat->bot || !$tchat->bot->bot_client
+                || ($tchat->bot->delete_on_close && $chat->status == \erLhcoreClassModelChat::STATUS_CLOSED_CHAT)) {
+                return;
+            }
+            if ($phase === 'start') {
+                self::chatStarted(['chat' => $chat], $tchat);
+            } else {
+                self::messageAdded(['chat' => $chat], $tchat);
+            }
+        } finally {
+            self::releaseTelegramMessageLock($tchatId, $namespace);
+        }
+    }
+
+    public static function messageAdded($params, $retryTopic = null)
     {
         $chat = $params['chat'];
         foreach (\erLhcoreClassModelTelegramChat::getList(['filter' => ['chat_id_internal' => ($chat->online_user_id > 0 ? $chat->online_user_id * -1 : $chat->id), 'type' => 1]]) as $tchat) {
-            if ($tchat->bot->bot_client == 0) {
+            if (($retryTopic !== null && (int)$retryTopic->id !== (int)$tchat->id) || $tchat->bot->bot_client == 0) {
                 continue;
             }
             // Serialize the entire topic, not individual message ids. A later event
@@ -1583,49 +1656,25 @@ class TelegramLiveHelperChatOperator {
                 continue;
             }
             try {
-                $tchat->syncAndLock('`last_msg_id`');
+                $tchat->syncAndLock('`last_msg_id`, `tchat_id`, `chat_id`');
+                if (TelegramTopicRetry::pending($tchat->id, $chat->id)) {
+                    continue;
+                }
                 if ((int)$tchat->chat_id !== (int)$chat->id) {
+                    if ($retryTopic !== null) {
+                        continue;
+                    }
                     $tchat->chat_id = (int)$chat->id;
                     $tchat->utime = time();
                     $tchat->updateThis(['update' => ['chat_id', 'utime']]);
                 }
                 $telegram = new \Longman\TelegramBot\Telegram($tchat->bot->bot_api, $tchat->bot->bot_username);
-                            if ($tchat->tchat_id == null || $tchat->tchat_id == 0) {
-                                $topicTitle = mb_substr(TelegramTopicIcons::topicPrefix($tchat->bot, TelegramTopicIcons::departmentForChat($tchat->bot, $chat)) . ' ' . $chat->nick . ' #' . $chat->id . ($chat->ip != '' ? ' | ' . $chat->ip : '') . ($chat->country_code != '' ? ' | ' . strtoupper($chat->country_code) : '') . ($chat->referrer != '' ? ' | ' . ltrim($chat->referrer, '/') : '') . (is_object($chat->online_user) && $chat->online_user->page_title != '' ? ' | ' . $chat->online_user->page_title : ''), 0, 128);
-                                $sendTopicData = \Longman\TelegramBot\Request::send('createForumTopic', TelegramTopicIcons::addIcon($tchat->bot, TelegramTopicIcons::departmentForChat($tchat->bot, $chat), [
-                                    'chat_id' => $tchat->bot->group_chat_id,
-                                    'name' => $topicTitle
-                                ]));
-
-                                if ($sendTopicData->isOk()) {
-                                    $tchat->tchat_id = $sendTopicData->getResult()->getMessageThreadId();
-                                    $tchat->updateThis(['update' => ['tchat_id']]);
-                                } else {
-                                    \erLhcoreClassLog::write('messageAdded createForumTopic failed: ' . $sendTopicData->getDescription(),
-                                        \ezcLog::SUCCESS_AUDIT,
-                                        array(
-                                            'source' => 'lhc',
-                                            'category' => 'telegram_exception',
-                                            'line' => __LINE__,
-                                            'file' => __FILE__,
-                                            'object_id' => $chat->id
-                                        )
-                                    );
-
-                                    return;
-                                }
-                            }
-
+                if (!$tchat->tchat_id && !self::createOperatorTopic($tchat, $chat, 'messages')) {
+                    continue;
+                }
 
                 $topicContext = self::getTelegramTopicContextForChat($tchat);
-                $messages = \erLhcoreClassModelmsg::getList([
-                    'filter' => ['chat_id' => $chat->id],
-                    'filtergt' => ['id' => $tchat->last_msg_id],
-                    'filternotin' => ['user_id' => [-1]],
-                    'sort' => '`id` ASC',
-                    'limit' => 1000
-                ]);
-                if (!self::forwardPendingMessages($messages, $tchat, $chat, $topicContext)) {
+                if (!self::drainTopic($tchat, $chat, $topicContext, $retryTopic !== null)) {
                     return;
                 }
             } catch (\GuzzleHttp\Exception\TransferException | \Longman\TelegramBot\Exception\TelegramException $e) {
@@ -1636,6 +1685,24 @@ class TelegramLiveHelperChatOperator {
                 self::releaseTelegramMessageLock($tchat->id, $namespace);
             }
         }
+    }
+
+    private static function drainTopic($tchat, $chat, $topicContext, $deferred)
+    {
+        $messages = \erLhcoreClassModelmsg::getList([
+            'filter' => ['chat_id' => $chat->id],
+            'filtergt' => ['id' => $tchat->last_msg_id],
+            'filternotin' => ['user_id' => [-1]],
+            'sort' => '`id` ASC',
+            'limit' => 1000
+        ]);
+        if (!self::forwardPendingMessages($messages, $tchat, $chat, $topicContext)) {
+            return false;
+        }
+        if ($deferred && count($messages) === 1000) {
+            TelegramTopicRetry::defer($tchat->id, $chat->id, 'messages', 1);
+        }
+        return true;
     }
 
     private static function forwardPendingMessages($messages, $tchat, $chat, $topicContext)
@@ -1875,23 +1942,28 @@ class TelegramLiveHelperChatOperator {
         return implode("\n", $lines);
     }
 
-    public static function chatStarted($params)
+    public static function chatStarted($params, $retryTopic = null)
     {
         $db = \ezcDbInstance::get();
 
         foreach (\erLhcoreClassModelTelegramBotDep::getList(array('filter' => array('dep_id' => $params['chat']->dep_id))) as $bot) {
-            if ($bot->bot->bot_client == 1) {
+            if ($bot->bot->bot_client == 1 && ($retryTopic === null || (int)$retryTopic->bot_id === (int)$bot->bot->id)) {
 
                 $db->beginTransaction();
 
                 $chatInternal = $params['chat']->online_user_id > 0 ? ($params['chat']->online_user_id * -1) : $params['chat']->id;
 
-                $stmt = $db->prepare('SELECT id, tchat_id, last_msg_id FROM lhc_telegram_chat WHERE bot_id = :bot_id AND chat_id_internal = :chat_id_internal AND type = 1 FOR UPDATE;');
+                $stmt = $db->prepare('SELECT id, tchat_id, last_msg_id, chat_id FROM lhc_telegram_chat WHERE bot_id = :bot_id AND chat_id_internal = :chat_id_internal AND type = 1 FOR UPDATE;');
                 $stmt->bindValue(':bot_id', $bot->bot->id, \PDO::PARAM_INT);
                 $stmt->bindValue(':chat_id_internal', $chatInternal, \PDO::PARAM_INT);
                 $stmt->execute();
                 $tChatData = $stmt->fetch(\PDO::FETCH_ASSOC);
 
+                if ($retryTopic !== null && ((int)($tChatData['id'] ?? 0) !== (int)$retryTopic->id ||
+                    (int)($tChatData['chat_id'] ?? 0) !== (int)$params['chat']->id)) {
+                    $db->commit();
+                    continue;
+                }
                 if (is_array($tChatData)) {
                     $tChat = \erLhcoreClassModelTelegramChat::fetch($tChatData['id']);
                     $tChat->chat_id = $params['chat']->id;
@@ -1914,30 +1986,16 @@ class TelegramLiveHelperChatOperator {
                 if (!self::acquireTelegramMessageLock($tChat->id, $namespace, 30)) continue;
                 try {
                     $telegram = new \Longman\TelegramBot\Telegram($bot->bot->bot_api, $bot->bot->bot_username);
-                    $topicTitle = mb_substr(TelegramTopicIcons::topicPrefix($bot->bot, TelegramTopicIcons::departmentForChat($bot->bot, $params['chat'])) . ' ' . $params['chat']->nick . ' #' . $params['chat']->id . ($params['chat']->ip != '' ? ' | ' . $params['chat']->ip : '') . ($params['chat']->country_code != '' ? ' | ' . strtoupper($params['chat']->country_code) : '') . ($params['chat']->referrer != '' ? ' | ' . ltrim($params['chat']->referrer, '/') : '') . (is_object($params['chat']->online_user) && $params['chat']->online_user->page_title != '' ? ' | ' . $params['chat']->online_user->page_title : ''), 0, 128);
-
-                    if ($tChat->tchat_id == null || $tChat->tchat_id == 0) {
-                        $sendData = \Longman\TelegramBot\Request::send('createForumTopic', TelegramTopicIcons::addIcon($bot->bot, TelegramTopicIcons::departmentForChat($bot->bot, $params['chat']), [
-                            'chat_id' => $bot->bot->group_chat_id,
-                            'name' => $topicTitle
-                        ]));
-
-                        if ($sendData->isOk()) {
-                            $tChat->tchat_id = $sendData->getResult()->getMessageThreadId();
-                            $tChat->updateThis(['update' => ['tchat_id']]);
-                        } else {
-                            \erLhcoreClassLog::write($sendData->getDescription(),
-                                \ezcLog::SUCCESS_AUDIT,
-                                array(
-                                    'source' => 'lhc',
-                                    'category' => 'telegram_exception',
-                                    'line' => __LINE__,
-                                    'file' => __FILE__,
-                                    'object_id' => $params['chat']->id
-                                )
-                            );
-                            return;
-                        }
+                    $tChat->syncAndLock('`tchat_id`, `chat_id`, `last_msg_id`');
+                    if ((int)$tChat->chat_id !== (int)$params['chat']->id) {
+                        continue;
+                    }
+                    if (TelegramTopicRetry::pending($tChat->id, $params['chat']->id)) {
+                        TelegramTopicRetry::defer($tChat->id, $params['chat']->id, 'start', 1);
+                        continue;
+                    }
+                    if (!$tChat->tchat_id && !self::createOperatorTopic($tChat, $params['chat'], 'start')) {
+                        continue;
                     }
 
                     $topicContext = self::getTelegramTopicContextForChat($tChat);
@@ -1979,10 +2037,11 @@ class TelegramLiveHelperChatOperator {
                     // Collect all chat messages including bot
                     $initialTelegramFiles = array();
                     $initialAggregateMessages = array();
-                    $botMessages = \erLhcoreClassModelmsg::getList(array('filterin' => ['user_id' => [0, -2]], 'filter' => array('chat_id' => $params['chat']->id), 'sort' => 'id ASC'));
+                    $botMessages = $retryTopic === null ? \erLhcoreClassModelmsg::getList(array('filterin' => ['user_id' => [0, -2]], 'filter' => array('chat_id' => $params['chat']->id), 'sort' => 'id ASC')) : [];
                     // A card cannot carry the individual reply links of several messages.
                     // Keep their order and source IDs by posting them separately when one is a reply.
-                    $separateMessages = false;
+                    // Messages may have accumulated or already have receipts while the card was deferred.
+                    $separateMessages = $retryTopic !== null;
                     foreach ($botMessages as $botMessage) {
                         $meta = $botMessage->meta_msg_array;
                         if (!empty($meta['content']['reply_to']) || (count($botMessages) > 1 && !empty($meta['iwh_msg_id']))) {
@@ -2022,65 +2081,38 @@ class TelegramLiveHelperChatOperator {
                     }
 
                     $sendData = self::sendTelegramRequest('sendMessage', $data);
-
-                    if ($sendData->isOk()) {
-                        $aggregateMsgId = $sendData->getResult()->getMessageId();
-                        foreach ($initialAggregateMessages as $aggregateMessage) {
-                            self::saveTelegramTopicMessageIds($aggregateMessage['msg'], $sendData, array('text' => $aggregateMessage['text'], 'kind' => 'aggregate'), $topicContext);
+                    if (self::isTelegramTopicUnavailable($sendData)) {
+                        $tChat->tchat_id = 0;
+                        $tChat->updateThis(['update' => ['tchat_id']]);
+                        if (!self::createOperatorTopic($tChat, $params['chat'], 'start')) {
+                            continue;
                         }
-                        if (!$separateMessages && empty($initialAggregateMessages)) {
-                            $firstMsg = \erLhcoreClassModelmsg::findOne(['filter' => ['chat_id' => $params['chat']->id], 'sort' => 'id ASC']);
-                            if ($firstMsg instanceof \erLhcoreClassModelmsg) {
-                                self::saveTelegramTopicMessageIds($firstMsg, $sendData, array('text' => $data['text'], 'kind' => 'aggregate'), $topicContext);
-                            }
-                        }
-                    } else {
-
-                        // Try first time to create a topic if old one is gone
-                        if ($sendData->getErrorCode() == 400 && (str_contains($sendData->getDescription(), 'message thread not found') || str_contains($sendData->getDescription(), 'TOPIC_DELETED'))) {
-                            $sendData = \Longman\TelegramBot\Request::send('createForumTopic', TelegramTopicIcons::addIcon($bot->bot, TelegramTopicIcons::departmentForChat($bot->bot, $params['chat']), [
-                                'chat_id' => $bot->bot->group_chat_id,
-                                'name' => $topicTitle
-                            ]));
-
-                            if ($sendData->isOk()) {
-                                $tChat->tchat_id = $sendData->getResult()->getMessageThreadId();
-                                $tChat->updateThis(['update' => ['tchat_id']]);
-                            } else {
-                                return;
-                            }
-                        }
-
                         $topicContext = self::getTelegramTopicContextForChat($tChat);
                         $data['message_thread_id'] = $tChat->tchat_id;
                         $sendData = self::sendTelegramRequest('sendMessage', $data);
-
-                        if ($sendData->isOk()) {
-                            $aggregateMsgId = $sendData->getResult()->getMessageId();
-                            foreach ($initialAggregateMessages as $aggregateMessage) {
-                                self::saveTelegramTopicMessageIds($aggregateMessage['msg'], $sendData, array('text' => $aggregateMessage['text'], 'kind' => 'aggregate'), $topicContext);
-                            }
-                            if (!$separateMessages && empty($initialAggregateMessages)) {
-                                $firstMsg = \erLhcoreClassModelmsg::findOne(['filter' => ['chat_id' => $params['chat']->id], 'sort' => 'id ASC']);
-                                if ($firstMsg instanceof \erLhcoreClassModelmsg) {
-                                    self::saveTelegramTopicMessageIds($firstMsg, $sendData, array('text' => $data['text'], 'kind' => 'aggregate'), $topicContext);
-                                }
-                            }
-                        } else {
-                            \erLhcoreClassLog::write('['.$sendData->getErrorCode().']'. $sendData->getDescription(),
-                                \ezcLog::SUCCESS_AUDIT,
-                                array(
-                                    'source' => 'lhc',
-                                    'category' => 'telegram_exception',
-                                    'line' => __LINE__,
-                                    'file' => __FILE__,
-                                    'object_id' => $params['chat']->id
-                                )
-                            );
+                    }
+                    if (!$sendData->isOk()) {
+                        // Aggregate cards have no per-part receipts. Only replay a wholly rejected card.
+                        if (count(self::$lastTelegramSendResponses) !== 1 || !self::deferRateLimit($sendData, $tChat, $params['chat'], 'start')) {
+                            self::logTopicError('Chat card [' . $sendData->getErrorCode() . '] ' . $sendData->getDescription(), $params['chat']->id);
+                        }
+                        continue;
+                    }
+                    foreach ($initialAggregateMessages as $aggregateMessage) {
+                        self::saveTelegramTopicMessageIds($aggregateMessage['msg'], $sendData, array('text' => $aggregateMessage['text'], 'kind' => 'aggregate'), $topicContext);
+                    }
+                    if (!$separateMessages && empty($initialAggregateMessages)) {
+                        $firstMsg = \erLhcoreClassModelmsg::findOne(['filter' => ['chat_id' => $params['chat']->id], 'sort' => 'id ASC']);
+                        if ($firstMsg instanceof \erLhcoreClassModelmsg) {
+                            self::saveTelegramTopicMessageIds($firstMsg, $sendData, array('text' => $data['text'], 'kind' => 'aggregate'), $topicContext);
                         }
                     }
 
-                    if ($separateMessages && $sendData->isOk()) {
+                    if ($retryTopic !== null) {
+                        self::drainTopic($tChat, $params['chat'], $topicContext, true);
+                        continue;
+                    }
+                    if ($separateMessages) {
                         if (!self::forwardPendingMessages($botMessages, $tChat, $params['chat'], $topicContext)) {
                             return;
                         }
@@ -2124,12 +2156,12 @@ class TelegramLiveHelperChatOperator {
                         }
                     }
 
-                    if ($sendData->isOk() && empty($failedEmbedCodes) && !empty($botMessages)) {
+                    if (empty($failedEmbedCodes) && !empty($botMessages)) {
                         $tChat->last_msg_id = max(array_map(fn($message) => (int)$message->id, $botMessages));
                         $tChat->updateThis(['update' => ['last_msg_id']]);
                     }
                 } catch (\Exception $e) {
-                    \erLhcoreClassLog::write($e->getMessage(),
+                    \erLhcoreClassLog::write(self::redactTelegramBotTokens($e->getMessage()),
                         \ezcLog::SUCCESS_AUDIT,
                         array(
                             'source' => 'lhc',
@@ -2182,7 +2214,7 @@ class TelegramLiveHelperChatOperator {
                 $tchat->updateThis(['update' => ['tchat_id']]);
 
                 if (!$sendData->isOk()) {
-                    \erLhcoreClassLog::write('deleteForumTopic ['.$sendData->getErrorCode().']'. $sendData->getDescription(),
+                    \erLhcoreClassLog::write(self::redactTelegramBotTokens('deleteForumTopic ['.$sendData->getErrorCode().']'. $sendData->getDescription()),
                         \ezcLog::SUCCESS_AUDIT,
                         array(
                             'source' => 'lhc',

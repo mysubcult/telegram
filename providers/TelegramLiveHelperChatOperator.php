@@ -533,6 +533,14 @@ class TelegramLiveHelperChatOperator {
             }
 
             $sendData = self::sendTelegramRequest($method, $data, $multipartFilePath, $multipartFileField);
+            if ($method === 'sendPhoto' && !$sendData->isOk() && (int)$sendData->getErrorCode() === 400
+                && in_array($sendData->getDescription(), array('Bad Request: IMAGE_PROCESS_FAILED', 'IMAGE_PROCESS_FAILED'), true)) {
+                // Telegram rejected the photo before posting it. Reopen the original bytes as a document.
+                unset($data['photo']);
+                $data['disable_content_type_detection'] = true;
+                $sendData = self::sendTelegramRequest('sendDocument', $data, $multipartFilePath, 'document');
+            }
+
             self::$lastTelegramSendData = $sendData;
 
             if ($sendData->isOk()) {

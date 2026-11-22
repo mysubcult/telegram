@@ -58,3 +58,17 @@ The named condition and the five trigger definitions live in the LHC database.
 Verify them together with the extension using
 `php extension/lhctelegram/tests/SmartiSerialFollowupTest.php` from `lhc_web`.
 The test uses a rolled-back synthetic chat and exercises local state actions.
+
+## Ogg audio attachments
+
+Smarti accepts both `.ogg` and `.oga` as `audio/ogg`. Trigger 2033 sends an
+attachment to 2034 when consent is present. Without consent 2086 sends it to
+2164 for local storage until 2087 records consent and 2090 resumes processing.
+The widget checks the content and the extension using fileinfo and
+`erLhcoreClassChatWebhookIncoming::getExtensionByMime`. Keep the `oga` alias
+after `ogg` so the reverse lookup continues to return `ogg`. The operator
+Telegram bridge has a MIME fallback for attachments without a supplied type.
+
+After a core or trigger update, run `php extension/lhctelegram/tests/SmartiOgaTest.php`
+from `lhc_web`. It exercises both consent flows and expands the REST history
+into a local payload using a real Ogg Opus fixture.

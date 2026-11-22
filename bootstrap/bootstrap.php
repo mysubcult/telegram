@@ -32,6 +32,7 @@ class erLhcoreClassExtensionLhctelegram
         $dispatcher->listen('chat.rest_api_make_request', \LiveHelperChatExtension\lhctelegram\providers\SmartiRest::class . '::sending');
         $dispatcher->listen('chat.rest_api_after_request', \LiveHelperChatExtension\lhctelegram\providers\SmartiRest::class . '::afterRequest');
         $dispatcher->listen('chat.dynamic_array', \LiveHelperChatExtension\lhctelegram\providers\SmartiVisitorContext::class . '::populate');
+        $dispatcher->listen('chat.genericbot_event_handler', \LiveHelperChatExtension\lhctelegram\providers\SmartiSerialFollowup::class . '::claim');
         $dispatcher->listen('chat.genericbot_get_trigger_click', \LiveHelperChatExtension\lhctelegram\providers\SmartiConsent::class . '::onTriggerClick');
         $dispatcher->listen('chat.before_msg_user_saved', \LiveHelperChatExtension\lhctelegram\providers\SmartiConsent::class . '::beforeVisitorMessageSaved');
 

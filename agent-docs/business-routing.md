@@ -39,3 +39,22 @@ covers 12 channel/direction cases in a rolled-back transaction; no real
 messages sent. Model transport mocked for both call_service round trips.
 After changing providers used by jobs, restart `lhc-resque`.
 Backup: `/root/lhc-production-backups/business-routing-2026-11-16/`.
+
+## A second message during serial-number validation
+
+Bot 121 may receive another visitor message while REST 104 is working. Trigger
+2162 marks it pending. Trigger 2068 stores the tool name before applying the
+named condition `smarti_serial_tool_call` (the chat variable `ai_function_name`
+equals `handoff_serial_operator`). Trigger 2078 keeps the pending message for
+the clarification branches and clears it on the valid handoff to 2082.
+
+After replying, triggers 2080, 2081 and 2085 check
+`{validation_event__smarti_claim_serial_followup}`. The extension claims the
+pending flag under a row lock and reserves the existing follow-up 2161 only
+when the chat is still with Smarti, consent is recorded, and no newer request
+is running. This prevents two callbacks from consuming the same pending turn.
+
+The named condition and the five trigger definitions live in the LHC database.
+Verify them together with the extension using
+`php extension/lhctelegram/tests/SmartiSerialFollowupTest.php` from `lhc_web`.
+The test uses a rolled-back synthetic chat and exercises local state actions.

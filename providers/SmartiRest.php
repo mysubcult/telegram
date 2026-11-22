@@ -1,0 +1,99 @@
+<?php
+
+namespace LiveHelperChatExtension\lhctelegram\providers;
+
+/** REST 104 returns structured tool arguments that LHC also passes to text actions. */
+final class SmartiToolValue implements \JsonSerializable, \Stringable
+{
+    public function __construct(private array $value) {}
+
+    public function jsonSerialize(): array
+    {
+        return $this->value;
+    }
+
+    public function __toString(): string
+    {
+        return json_encode($this->value, JSON_THROW_ON_ERROR);
+    }
+}
+
+final class SmartiRest
+{
+    private const TOOL_OUTPUT = 'temp1736423057534';
+
+    public static function beforeRequest($event)
+    {
+        if ((int)$event['restapi']->id !== 104) {
+            return;
+        }
+        // The method is a request-local copy. Its trace is shared with makeRequest.
+        $event['method']['_smarti_trace'] = (object)[
+            'start' => hrtime(true),
+            'source' => $event['params']['current_trigger']->id ?? null,
+            'outputs' => [],
+        ];
+    }
+
+    public static function sending($event)
+    {
+        $trace = $event['method_settings']['_smarti_trace'] ?? null;
+        if ($trace === null) {
+            return;
+        }
+        $action = $event['params_customer']['action']['content'];
+        // Resque saves the action but drops the surrounding trigger object.
+        $trace->source ??= $action['attr_options']['smarti_source_trigger'] ?? null;
+        $trace->outputs = $action['rest_api_method_output'] ?? [];
+    }
+
+    public static function afterRequest($event)
+    {
+        if ((int)$event['restapi']->id !== 104) {
+            return;
+        }
+        $response =& $event['response'];
+        $output = $response['id'] ?? '';
+        if ($output === self::TOOL_OUTPUT) {
+            foreach (['content_3', 'content_4'] as $key) {
+                if (is_array($response[$key] ?? null)) {
+                    // chatvariable serializes objects, chatattribute uses str_replace directly.
+                    // Both must see the same JSON, including in the native {content_N_json} slot.
+                    $response[$key] = new SmartiToolValue($response[$key]);
+                }
+            }
+        }
+
+        $trace = $event['method']['_smarti_trace'] ?? null;
+        if (!$trace) {
+            return;
+        }
+        $code = (int)($response['http_code'] ?? 0);
+        $body = json_decode((string)($response['content_raw'] ?? ''), true);
+        $result = match (true) {
+            !empty($response['http_error']), $code === 0 => 'transport_error',
+            $code < 200, $code >= 300 => 'http_error',
+            json_last_error() !== JSON_ERROR_NONE => 'invalid_json',
+            !is_array($body) => 'unexpected_response',
+            !empty($body['debug']['noReply']) => 'no_reply',
+            $output === self::TOOL_OUTPUT => 'tool_call',
+            str_starts_with($output, 'malformed_') => 'malformed_tool_call',
+            $output === 'temp1707816009806' => 'answer',
+            default => 'unexpected_response',
+        };
+        $target = isset($response['id']) ? ($trace->outputs[$output] ?? null) : ($trace->outputs['default_trigger'] ?? null);
+        // Only controlled labels and numeric metadata belong in the system journal.
+        $method = match ($event['method']['id'] ?? '') {
+            'temp1707815934109' => 'main', 'followupMethod1' => 'followup', default => 'other',
+        };
+        syslog(LOG_INFO, 'smarti-rest ' . json_encode([
+            'api' => 104,
+            'method' => $method,
+            'source_trigger' => is_numeric($trace->source) ? (int)$trace->source : null,
+            'target_trigger' => is_numeric($target) ? (int)$target : null,
+            'elapsed_ms' => (int)round((hrtime(true) - $trace->start) / 1e6),
+            'http' => $code,
+            'result' => $result,
+        ]));
+    }
+}

@@ -1,6 +1,11 @@
 <?php
 declare(strict_types=1);
 
+if (PHP_SAPI !== 'cli') {
+    http_response_code(404);
+    exit;
+}
+
 // Integration check for the configured Smarti triggers. All fixture writes roll back.
 // Only native conditions and local chat-variable actions are executed.
 chdir(dirname(__DIR__, 3));

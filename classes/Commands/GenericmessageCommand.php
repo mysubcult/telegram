@@ -89,6 +89,7 @@ class GenericmessageCommand extends SystemCommand
                 $mimeTypes = array(
                     'mp3' => 'audio/mpeg',
                     'ogg' => 'audio/ogg',
+                    'oga' => 'audio/ogg',
                     'wav' => 'audio/wav',
                     'mp4' => 'video/mp4',
                     'webm'=> 'video/webm',

@@ -12,13 +12,16 @@ collectors per marketplace. This replaces the 2026-11-14 source-menu flow.
 | 2082, 2185, 2184 | Existing activation/free-test routing, paid-purchase guard and queue |
 | 2035 → 2194 → 2183 | While consented purchase intake is pending, a visitor message containing only 12 digits is stored directly and resumes the saved route |
 | 2176 | One prompt accepting order number, serial or purchase screenshot; Return on the same message |
-| 2177–2182 | Historical callback compatibility: return to 2176 while intake is pending |
 | 2068 → 2183 | Dispatch `submit_purchase_details` before normal AI action/summary reset |
 | 2183 | Native consent/state/type/reference/file guards, save attributes, restore original handoff |
 | 2031 → 2189 | AI clarification while pending, with Return on that latest message |
 | 2190 | Invalid input: short retry and Return, without example order numbers |
 | 2174 | Cancel intake and return to assistant |
-| 2175 | Retained historical callback; no longer the automatic third-failure exit |
+
+Historical source menus in closed chats retain the original message and the Return button.
+Recorded selections appear in the operator’s view of the original card. SmartiIncomingButtons
+checks Telegram and MAX callbacks against the original closed Smarti card before a new chat opens.
+A removed button is ignored. A valid button continues through the normal LHC flow.
 
 REST API 104 (initial and follow-up methods) exposes `submit_purchase_details`
 with `kind` (`order`, `serial`, `screenshot`), `reference` and `details`. Existing

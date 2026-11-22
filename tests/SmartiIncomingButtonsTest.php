@@ -1,0 +1,129 @@
+<?php
+
+use LiveHelperChatExtension\lhctelegram\providers\SmartiIncomingButtons;
+
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
+chdir(getenv('LHC_TEST_ROOT') ?: dirname(__DIR__, 3));
+require 'lib/vendor/autoload.php';
+require 'ezcomponents/Base/src/base.php';
+spl_autoload_register(['ezcBase', 'autoload'], true, false);
+erLhcoreClassSystem::init();
+ezcBaseInit::setCallback('ezcInitDatabaseInstance', 'erLhcoreClassLazyDatabaseConfiguration');
+require_once __DIR__ . '/../providers/SmartiIncomingButtons.php';
+
+function ensureButton($check, $description) {
+    if (!$check) { throw new RuntimeException($description); }
+}
+
+$db = ezcDbInstance::get();
+$webhooks = [];
+foreach ([11,12] as $id) {
+    $webhooks[$id] = erLhcoreClassModelChatIncomingWebhook::fetch($id, false);
+}
+foreach (['lh_chat','lh_msg','lh_chat_incoming','lh_chat_online_user','lh_generic_bot_trigger',
+    'lh_generic_bot_chat_workflow','lh_generic_bot_pending_event','lh_audits'] as $table) {
+    $schema = $db->query("SHOW CREATE TABLE `$table`")->fetch(PDO::FETCH_NUM)[1];
+    $db->exec(preg_replace('/^CREATE TABLE /', 'CREATE TEMPORARY TABLE ', $schema));
+}
+$db->exec('SET SESSION TRANSACTION READ ONLY');
+$dispatcher = erLhcoreClassChatEventDispatcher::getInstance();
+$dispatcher->webhooksSet = true;
+$dispatcher->globalListenersSet = true;
+$dispatcher->listen('chat.webhook_incoming', SmartiIncomingButtons::class . '::filter');
+$db->prepare('INSERT INTO lh_generic_bot_trigger(id,bot_id,name,actions,group_id,`default`,default_always,default_unknown)
+    VALUES (2087,121,"Consent",?,1,0,0,0)')->execute([json_encode([['type'=>'command', 'content'=>[
+        'command'=>'chatvariable','payload'=>'{"pd_consent":"1"}'
+    ]]])]);
+
+function fixtureDispatch($webhook, $data) {
+    erLhcoreClassChatEventDispatcher::getInstance()->dispatch('chat.webhook_incoming', ['webhook'=>&$webhook, 'data'=>&$data]);
+    return [$webhook, $data];
+}
+function fixtureState($db) {
+    $out = [];
+    foreach (['lh_chat','lh_msg','lh_chat_incoming','lh_chat_online_user'] as $table) {
+        $out[$table] = $db->query("SELECT * FROM `$table` ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
+    }
+    return $out;
+}
+function unchangedButton($wh,$data,$why) {
+    [$next, $event] = fixtureDispatch($wh,$data);
+    ensureButton($next === $wh && $event === $data, $why);
+}
+function fixtureData($id,$callback,$mid,$remote) {
+    if ($id === 11) {
+        return ['callback_query'=>['id'=>'fixture', 'data'=>$callback,
+            'message'=>['message_id'=>$mid,'chat'=>['id'=>$remote,'type'=>'private']]]];
+    }
+    return ['update_type'=>'message_callback','callback'=>['callback_id'=>'fixture','payload'=>$callback],
+        'message'=>['recipient'=>['chat_id'=>$remote],'body'=>['mid'=>$mid]]];
+}
+
+foreach ($webhooks as $id=>$wh) {
+    $remote = 80000+$id;
+    $mid = $id === 11 ? 123 : 'mid.fixture';
+    $label = 'Consent';
+    $chat = new erLhcoreClassModelChat();
+    $chat->gbot_id=121;
+    $chat->status=erLhcoreClassModelChat::STATUS_CLOSED_CHAT;
+    $chat->iwh_id=$id;
+    $chat->hash=sha1(random_bytes(20));
+    $chat->online_user_id=$id;
+    $chat->chat_variables='{"pd_consent":"0"}';
+    $chat->saveThis();
+    $visitor = new erLhcoreClassModelChatOnlineUser();
+    $visitor->vid = md5($id.'_'.$remote);
+    $visitor->saveThis();
+    $chat->online_user_id = $visitor->id;
+    $chat->updateThis(['update'=>['online_user_id']]);
+    // Cover direct lookup and historical cards whose visitor now has a different latest chat.
+    $db->prepare('INSERT INTO lh_chat_incoming(chat_id,incoming_id,chat_external_id,payload,utime)
+        VALUES (?,?,?,"{}",0)')->execute([$id === 11 ? $chat->id : 999999,$id,$remote]);
+    $msg = new erLhcoreClassModelmsg();
+    $msg->user_id=-2;
+    $msg->chat_id=$chat->id;
+    $msg->msg='Card';
+    $msg->meta_msg=json_encode(['iwh_msg_id'=>$mid,'content'=>['quick_replies'=>[
+        ['type'=>'trigger','content'=>['name'=>$label,'payload'=>2087]]]]]);
+    $msg->saveThis();
+    $current = substr(md5('2087'),0,16).'__'.substr(md5($label),0,16);
+    $stale = 'trigger__'.substr(md5('removed'),0,16).'__'.substr(md5('removed label'),0,16).'__'.$msg->id;
+    $old = fixtureData($id,$stale,$mid,$remote);
+    $valid = fixtureData($id,'trigger__'.$current.'__'.$msg->id,$mid,$remote);
+    $before = fixtureState($db);
+    [$filtered, $data] = fixtureDispatch($wh,$old);
+    ensureButton($filtered !== $wh && empty($wh->conditions_array['messages']) && $data['messages'] === [], 'Stale callback not consumed locally');
+    erLhcoreClassChatWebhookIncoming::processEvent($filtered,$data);
+    ensureButton(erLhcoreClassChatWebhookIncoming::$chatInstance === null && fixtureState($db) === $before,
+        'Stale callback created a chat, sent a message, or changed stored consent/history');
+
+    unchangedButton($wh, fixtureData($id,$stale,$mid,$remote+1), 'Different remote chat affected');
+    unchangedButton($wh, fixtureData($id,$stale,'other-mid',$remote), 'Different remote message affected');
+    unchangedButton($wh, fixtureData($id,'other_action',$mid,$remote), 'Nontrigger callback affected');
+    unchangedButton($wh, fixtureData($id,'trigger__incomplete',$mid,$remote), 'Malformed callback affected');
+    unchangedButton($wh,['message'=>['text'=>'hello']], 'Text affected');
+    unchangedButton($wh,['message_reaction'=>['chat'=>['id'=>$remote]]], 'Delivery event affected');
+    $other = clone $wh;
+    $other->id=88;
+    unchangedButton($other,$old,'Different webhook affected');
+    foreach (['header_cond'=>'X-Fixture-Secret=absent','main_cond'=>'event_type=missing'] as $key=>$value) {
+        $locked = clone $wh;
+        $locked->conditions_array = array_merge($wh->conditions_array,[$key=>$value]);
+        unchangedButton($locked,$old,"Failed $key bypassed");
+    }
+    $db->exec('UPDATE lh_chat SET gbot_id=120 WHERE id='.(int)$chat->id);
+    unchangedButton($wh,$old,'Other bot affected');
+    $db->exec('UPDATE lh_chat SET status=0, gbot_id=121 WHERE id='.(int)$chat->id);
+    unchangedButton($wh,$old,'Open chat affected');
+    $db->exec('UPDATE lh_chat SET status=2 WHERE id='.(int)$chat->id);
+
+    unchangedButton($wh,$valid,'Current consent button affected');
+    ensureButton(erLhcoreClassChatWebhookIncoming::processMessage($wh,$valid,$valid,true)['type'] === 'button',
+        'Live conditions do not recognize valid callback');
+    erLhcoreClassGenericBotWorkflow::processTriggerClick($chat,$msg,$current);
+    $saved=erLhcoreClassModelChat::fetch($chat->id,false);
+    ensureButton($saved->chat_variables_array['pd_consent'] === '1' &&
+        erLhcoreClassModelmsg::getCount(['filter'=>['chat_id'=>$chat->id,'user_id'=>0,'msg'=>$label]]) === 1,
+        'Valid callback failed to execute actual consent action');
+}
+echo "OK — stale Telegram/MAX callbacks preserved chat, consent and history; valid consent and unrelated inputs passed\n";

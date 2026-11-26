@@ -77,7 +77,7 @@ class GenericCommand extends SystemCommand
             \LiveHelperChatExtension\lhctelegram\providers\TelegramTopicCommands::sync($menuBot);
         }
 
-        // "/digest" — the digest now instead of waiting for the evening one (providers/TelegramFix.php)
+        // "/digest" — request a digest on demand (providers/TelegramFix.php)
         if (strtolower((string)$command) === 'digest') {
             $tBot = \erLhcoreClassModule::getExtensionInstance('erLhcoreClassExtensionLhctelegram')->getBot();
             if (is_object($tBot) && (int)$tBot->bot_client === 1) {

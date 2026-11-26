@@ -30,8 +30,8 @@ class TelegramTopicCommands
     {
         $menu = array(
             array('command' => 'hint', 'description' => 'Подсказка ответа от ИИ (как «!?»)'),
-            array('command' => 'fix', 'description' => 'Заметка в еженедельную сводку: что ассистент сделал не так'),
-            array('command' => 'digest', 'description' => 'Сводка по чатам сейчас (с прошлой сводки), с выбором ИИ для разбора'),
+            array('command' => 'fix', 'description' => 'Добавить заметку к следующей сводке'),
+            array('command' => 'digest', 'description' => 'Получить сводку по чатам и файл для разбора'),
         );
 
         foreach (explode(', ', self::normalizeList($bot->topic_commands)) as $name) {

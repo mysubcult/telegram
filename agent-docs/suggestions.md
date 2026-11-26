@@ -31,8 +31,7 @@ see [visitor-context.md](visitor-context.md) for fields, interpretation, validat
 - Bot option `disable_link_preview`: applied in `sendTelegramRequest()`, `sendTelegramRequestOnce()` and `sendTelegramMessageWithSplit()` (bot replies go through the last one directly).
 - `providers/TelegramFileCaption.php`: every visitor photo/voice/PDF is described once (resque → worker `deepseek-flash@describe`) into core `lh_chat_file.caption_ocr`; suggestions list the descriptions of earlier files. Setting `suggest.captions`.
 - `/fix …` and plain-text replies to a fix message store notes in `lhc_telegram_fix`; they never reach the visitor.
-  Adding a note does not invoke AI. `/digest` asks the root service for a digest now. The regular digest runs
-  Monday at 10:00 MSK. The owner reviews its Markdown export with an external coding agent; there is no automatic
+  Adding a note does not invoke AI. `/digest` asks the root service for a digest now. The digest is generated on demand. The owner reviews its Markdown export with an external coding agent; there is no automatic
   AI review or automatic application of new notes. Legacy approved packages still use the minute service.
   Details: `/root/smartdiag-fix/AGENTS.md`. Do not mark the entire export completed unless its work is complete.
 

@@ -1371,7 +1371,16 @@ class TelegramLiveHelperChatOperator {
     public static function formatTopicLine($msg, $chat, $messageText)
     {
         $text = self::formatTelegramMessageText($messageText);
-        return trim(self::getTopicSenderPrefix($msg, $chat) . ' ' . ($msg->name_support != '' ? '<i>' . $text . '</i>' : $text));
+        $line = trim(self::getTopicSenderPrefix($msg, $chat) . ' ' . ($msg->name_support != '' ? '<i>' . $text . '</i>' : $text));
+        if (!class_exists('SmartdiagContactHandoffWebhook', false)) return $line;
+        $source = \SmartdiagContactHandoffWebhook::forOperatorMessage($msg, $chat);
+        if (!$source || (!empty($source['first']) && $source['page'] === $chat->referrer && $source['ip'] === $chat->ip)) {
+            return $line;
+        }
+        $page = self::contactPageLink($source['page'], $source['title']);
+        if ($page === '') return $line;
+        return $line . "\n📄 Страница при переходе: " . $page . "\nIP при переходе: <code>" .
+            htmlspecialchars((string)$source['ip'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</code>';
     }
 
     /**
@@ -1930,9 +1939,27 @@ class TelegramLiveHelperChatOperator {
         return '🗣 ' . htmlspecialchars($name !== '' && $name !== $code ? $name : $code, ENT_NOQUOTES);
     }
 
+    // A saved messenger handoff links an operator to the public page where the visitor started.
+    private static function contactPageLink($url, $title)
+    {
+        $parts = parse_url((string)$url);
+        if (!is_array($parts) || ($parts['scheme'] ?? '') !== 'https' || isset($parts['user']) ||
+            isset($parts['pass']) || isset($parts['port']) ||
+            !in_array($parts['host'] ?? '', ['xn--80aajcuv3afm.xn--p1ai', 'docs.xn--80aajcuv3afm.xn--p1ai'], true)) return '';
+        $title = trim((string)$title);
+        $title = $title !== '' ? $title : rawurldecode($parts['host'] . ($parts['path'] ?? '/'));
+        if (mb_strlen($title) > 110) $title = rtrim(mb_substr($title, 0, 109)) . '…';
+        return '<a href="' . htmlspecialchars($url, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '">' .
+            htmlspecialchars($title, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</a>';
+    }
+
     // Visitor page as an HTML link: page title (or readable address) as the text, the full referrer as the target
     public static function formatChatPage($chat)
     {
+        $source = $chat->additional_data_array['sd_contact_source'] ?? null;
+        if (isset($source['visit_id']) && in_array((int)$chat->iwh_id, [11, 12], true)) {
+            return self::contactPageLink((string)$chat->referrer, $source['value'] ?? '');
+        }
         $referrer = ltrim(trim((string)$chat->referrer), '/');
         $title = is_object($chat->online_user) ? trim((string)$chat->online_user->page_title) : '';
 
@@ -1988,7 +2015,8 @@ class TelegramLiveHelperChatOperator {
             $where[] = htmlspecialchars($location, ENT_NOQUOTES);
         }
         if (!empty($chat->ip)) {
-            $where[] = '<code>' . htmlspecialchars((string)$chat->ip, ENT_NOQUOTES) . '</code>';
+            $fromSite = isset($chat->additional_data_array['sd_contact_source']['visit_id']) && in_array((int)$chat->iwh_id, [11, 12], true);
+            $where[] = ($fromSite ? 'IP при переходе: ' : '') . '<code>' . htmlspecialchars((string)$chat->ip, ENT_NOQUOTES) . '</code>';
         }
         if (!empty($where)) {
             $lines[] = implode(' · ', $where);
@@ -2081,6 +2109,7 @@ class TelegramLiveHelperChatOperator {
                         if (is_array($additionalData) && !empty($additionalData)) {
                             $additionalDataLines = [];
                             foreach ($additionalData as $dataItem) {
+                                if (($dataItem['identifier'] ?? '') === 'sd_contact_source') continue;
                                 if (isset($dataItem['key']) && isset($dataItem['value']) && $dataItem['key'] !== '' && $dataItem['value'] !== '') {
                                     $additionalDataLines[] = "▫️ " . htmlspecialchars($dataItem['key'], ENT_NOQUOTES) . ": " . htmlspecialchars($dataItem['value'], ENT_NOQUOTES);
                                 }

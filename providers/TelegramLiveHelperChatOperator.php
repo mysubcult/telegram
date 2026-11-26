@@ -1586,6 +1586,36 @@ class TelegramLiveHelperChatOperator {
             && abs((int)$msg->time - (int)$previous->time) <= 120;
     }
 
+    private static function isRepeatedMaxAutoCloseFailure($msg, $topicContext)
+    {
+        if ((int)$msg->user_id !== -2 || empty($msg->meta_msg_array['content']['attr_options']['ignore_rest_api'])
+            || !str_contains($msg->msg, '"code":"chat.denied"') || empty($topicContext['thread_id'])) {
+            return false;
+        }
+
+        // Reminder → denial → closing message → identical denial. Any intervening
+        // human message, different error, or missing receipt keeps the alert visible.
+        $previous = array_values(\erLhcoreClassModelmsg::getList([
+            'filter' => ['chat_id' => $msg->chat_id], 'filterlt' => ['id' => $msg->id],
+            'filternotin' => ['user_id' => [-1]], 'sort' => 'id DESC', 'limit' => 3
+        ]));
+        if (count($previous) !== 3 || empty($previous[0]->meta_msg_array['content']['auto_responder_cl_msg'])
+            || (int)$previous[1]->user_id !== -2 || $previous[1]->msg !== $msg->msg
+            || empty($previous[1]->meta_msg_array['content']['attr_options']['ignore_rest_api'])
+            || empty($previous[2]->meta_msg_array['content']['auto_responder'])) {
+            return false;
+        }
+
+        $namespace = self::getTelegramTopicNamespaceFromContext($topicContext);
+        foreach ($previous[1]->meta_msg_array['tg_topic_msg_contexts'][$namespace]['map'] ?? [] as $receipt) {
+            if ((int)($receipt['thread_id'] ?? 0) === (int)$topicContext['thread_id']
+                && in_array($receipt['kind'] ?? '', ['text', 'aggregate'], true)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static function deferRateLimit($response, $tchat, $chat, $phase)
     {
         if ((int)$response->getErrorCode() !== 429) {
@@ -1716,7 +1746,8 @@ class TelegramLiveHelperChatOperator {
     private static function forwardPendingMessages($messages, $tchat, $chat, $topicContext)
     {
         foreach ($messages as $msg) {
-            $suppressed = isset($msg->meta_msg_array['content']['auto_responder']) || self::isRepeatedButtonPress($msg);
+            $suppressed = isset($msg->meta_msg_array['content']['auto_responder']) || self::isRepeatedButtonPress($msg)
+                || self::isRepeatedMaxAutoCloseFailure($msg, $topicContext);
             if (!$suppressed && !self::isTopicMessageAlreadySent($msg, $topicContext)) {
                 if (!self::forwardMessageToTopic($tchat, $chat, $msg, $topicContext)) {
                     // A later event retries from here. Never mark a failed send as delivered.

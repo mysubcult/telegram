@@ -44,6 +44,17 @@ $summary = 'Вы подтвердили подготовку прибора. О�
 $text = handoffNotification('handoff_serial_operator', $summary, 'test_access');
 checkHandoff(strpos($text, 'Вы подтвердили подготовку прибора. Для проверки прибора нужен тестовый доступ по EOBD.') !== false, 'EOBD context lost');
 checkHandoff(strpos($text, 'логин') === false && strpos($text, 'пароль') === false, 'Credential labels left in notification');
+
+$arguments = ['summary' => 'Вы запросили тест.', 'serial_number' => '123456789012', 'task' => 'test_access'];
+$withNumber = handoffNotification('handoff_serial_operator', '', '', ['ai_action_args' => $arguments]);
+checkHandoff(str_contains($withNumber, 'Серийный номер прибора: 123456789012.'), 'Validated activation serial missing');
+$arguments['summary'] .= ' Номер 123456789012.';
+checkHandoff(substr_count(handoffNotification('handoff_serial_operator', '', '', ['ai_action_args' => $arguments]), '123456789012') === 1, 'Repeated serial');
+$arguments['summary'] = 'Вы запросили тест.';
+checkHandoff(!str_contains(handoffNotification('call_operator', '', '', ['ai_action_args' => $arguments]), '123456789012'), 'Unrelated handoff exposed a serial');
+$arguments['serial_number'] = '123456789012x';
+checkHandoff(!str_contains(handoffNotification('handoff_serial_operator', '', '', ['ai_action_args' => $arguments]), '123456789012'), 'Malformed serial exposed');
+
 $manual = handoffNotification('handoff_serial_operator', $summary, 'test_access', ['sd_activation_task' => 'activation_after_payment']);
 checkHandoff(strpos($manual, 'тестовый доступ') === false, 'Button task did not take precedence');
 $text = handoffNotification('handoff_serial_operator', 'Вы запросили тестовый доступ. Логин и пароль: synthetic.', 'test_access');

@@ -46,6 +46,12 @@ class SmartiHandoff
             $task = ($vars['sd_activation_task'] ?? '') ?: ($args['task'] ?? '');
             $testAccess = $vars['ai_function_name'] === 'handoff_serial_operator' && $task === 'test_access';
             $summary = self::cleanSummary($args['summary'] ?? '', $testAccess);
+            $serial = $args['serial_number'] ?? '';
+            if ($vars['ai_function_name'] === 'handoff_serial_operator' && is_string($serial)
+                && preg_match('/^[0-9]{12}$/D', $serial) && !str_contains($summary, $serial)
+                && !str_contains($params['msg'], $serial)) {
+                $summary = trim($summary . ' Серийный номер прибора: ' . $serial . '.');
+            }
         }
         $block = $summary === '' ? '' : "\n\nПодведу итог нашего разговора:\n\n" . $summary . "\n\nЕсли я что-то упустил, дополните меня здесь.";
         $params['msg'] = str_replace(self::MARKER, $block, $params['msg']);

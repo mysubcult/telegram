@@ -38,7 +38,12 @@ the saved route or summary. The Return button still cancels through 2174. The co
 save the operator-facing purchase attributes without queuing client-side panel refreshes in
 `operation_admin`, which can fill up when operators use Telegram.
 
-For paid activation, the `smarti_visitor_order` condition reads the current chat’s visitor messages through the triggering turn after consent. An explicitly supplied SmartDiag order number must be unambiguous. Quotes and identifiers supplied only by the model or operator cannot satisfy it. Native LHC exposes the current turn to conditions, but cannot search earlier visitor messages by author. The condition returns evidence only; the existing 2183 actions still perform all collection, state changes and routing.
+Once consent is recorded and paid activation intake is pending, the `smarti_visitor_order` condition in
+`providers/SmartiPurchaseReference.php` searches the visitor’s own messages in this chat up to and including
+the triggering message. This includes messages sent before consent. One explicitly supplied SmartDiag order
+number can be reused. Quotes are skipped, and conflicting numbers leave the normal intake prompt in place.
+Native conditions see the current turn. The provider supplies the missing lookup by message author.
+Trigger 2195 passes the result to 2183, which records the evidence as unverified and resumes the saved route.
 
 ## Native guards and state
 
@@ -64,6 +69,9 @@ the native translator already emits JSON string quotes. Additional-attribute
 values use their action's normal nested argument translation instead.
 
 ## Checks and rollback
+
+Run `php extension/lhctelegram/tests/SmartiPurchaseReferenceTest.php` from `lhc_web` to check the visitor-history
+condition, unverified evidence and restored activation route in a rolled-back transaction.
 
 2026-11-17: real LHC actions tested under a rolled-back transaction, with no
 outbound calls. Checks cover order/random text, complete/incomplete serial,

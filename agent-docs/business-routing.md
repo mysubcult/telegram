@@ -1,10 +1,18 @@
-# SmartDiag business routing (2026-11-16)
+# SmartDiag business routing
 
 Incoming channels 1 site / 2 Telegram / 8 MAX are named «Входящие». They are
 entry points, not business roles. Native bot actions transfer human handoffs
 to 13 sales / 14 support / 15 service using `setdepartment`. Source transport
 stays in `incoming.scope`; outgoing webhooks 204/207 select it, not dep_id.
-Bot 1 and native autoresponder 15 map to all three directions.
+Operator bot 1 covers all three business departments. Native waiting reminders follow the chat’s
+current department. Each time is measured from the start of the same wait.
+
+| Current department | LHC autoresponder | Reminder times |
+|---|---|---|
+| 1, website intake | 15 | 5, 15 and 45 minutes |
+| 2, Telegram intake | 16 | 2, 6 and 12 hours |
+| 8, MAX intake | 21 | 2, 6 and 12 hours |
+| 13 sales, 14 support or 15 service, from any channel | 15 | 5, 15 and 45 minutes |
 
 Native `stopchat` pins user 1 (Артём). Native `lh_userdep_alias` supplies
 department-specific nick/job title. `GenericmessageCommand` applies this alias
@@ -58,6 +66,17 @@ The named condition and the five trigger definitions live in the LHC database.
 Verify them together with the extension using
 `php extension/lhctelegram/tests/SmartiSerialFollowupTest.php` from `lhc_web`.
 The test uses a rolled-back synthetic chat and exercises local state actions.
+
+## MAX forwarded photos and delivery warnings
+
+Incoming webhook 12 (`max`) handles forwarded messages with an image as the first linked attachment through
+`img_4`, before the generic forwarded-text rule. The native image downloader reads
+`message.link.message.attachments`. The message template keeps the visitor’s comment and the original caption.
+
+MAX may return the same `403 chat.denied` for a reminder and the subsequent automatic closure.
+`TelegramLiveHelperChatOperator::isRepeatedMaxAutoCloseFailure` omits the second warning from the operator
+topic only when the first has a delivery receipt in that topic and no visitor or operator message intervened.
+Both errors remain in LHC history. A different error or a failed manual reply gets its own warning.
 
 ## Ogg audio attachments
 

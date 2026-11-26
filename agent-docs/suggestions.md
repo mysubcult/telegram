@@ -28,6 +28,10 @@ see [visitor-context.md](visitor-context.md) for fields, interpretation, validat
 ## Topic commands, file captions, /fix
 
 - `/name` in a topic = `!name` (`classes/Commands/GenericCommand.php`); `/hint` = `!?`. The "/" menu lists the bot option "Commands in the "/" menu of the group" (`lhc_telegram_bot.topic_commands`), `providers/TelegramTopicCommands.php` re-sends it on change. Do not use LHC core flags (e.g. "Enabled for display") for Telegram behaviour.
+- `/pay` runs bot 121 trigger 2167 for both payment methods. The website section asks for the order number.
+  The direct СБП transfer section asks the visitor to send a receipt or confirm payment in chat.
+  Keep LHC’s native `[b]…[/b]` in the template so the visitor sees bold headings and the operator copy is readable.
+  The separate `/sbp` command, menu entry and trigger were removed.
 - Bot option `disable_link_preview`: applied in `sendTelegramRequest()`, `sendTelegramRequestOnce()` and `sendTelegramMessageWithSplit()` (bot replies go through the last one directly).
 - `providers/TelegramFileCaption.php`: every visitor photo/voice/PDF is described once (resque → worker `deepseek-flash@describe`) into core `lh_chat_file.caption_ocr`; suggestions list the descriptions of earlier files. Setting `suggest.captions`.
 - `/fix …` and plain-text replies to a fix message store notes in `lhc_telegram_fix`; they never reach the visitor.
@@ -51,11 +55,12 @@ A saved lh_msg mapping prevents duplicate sends, including an exception after sa
 sees a delivery warning and checks the chat. Older unedited suggestions work; missing versioned state fails
 closed and requires a new hint. Cache clearing can invalidate open edited drafts.
 
-SmartDiag REST104 handoffs accept a public `summary` argument. SmartiHandoff replaces
-`{smartdiag.handoff_summary}` inside the existing online support/sales and activation notification for bot121.
-Rendering does not call AI. Readiness resets before each model call and on the direct task-button path,
-so old summaries are not reused. Without a fresh summary the normal notification remains valid.
-The saved assistant message is delivered to visitor and operator. Working hours and queue policy are unchanged.
+SmartDiag REST 104 handoffs accept a public `summary` argument. `SmartiHandoff` fills
+`{smartdiag.handoff_summary}` in bot 121’s support, sales, service and activation notices.
+Readiness resets before each model call and on the direct task-button path. For a ready
+`handoff_serial_operator` call, the renderer appends a 12-digit `serial_number` if it is missing from
+both the cleaned summary and the notice. The serial can appear on its own when the summary is empty.
+The visitor and operator receive the same saved assistant message. See `tests/SmartiHandoffTest.php`.
 The public summary addresses the visitor from the assistant's perspective and distinguishes proposed steps
 from checks the visitor confirmed doing. The wrapper reads «Подведу итог нашего разговора».
 

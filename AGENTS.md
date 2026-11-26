@@ -25,7 +25,10 @@ is served on the next request (opcache validates timestamps), there is no build 
 - Visitors on Telegram talk to `smartdiag_robot` (bot id 2, `bot_client` = 0) through LHC's REST/incoming-webhook
   transport, not through this extension's operator flow. Delivery of operator messages to visitors is done by LHC
   webhooks on `chat.web_add_msg_admin` (204 → Telegram bot 110 trigger 1609, 207 → Max bot 109 trigger 1607).
-- `ozreply_bot` (id 3) serves department 6 — not SmartDiag support.
+- `ozreply_bot` (id 3) serves partner department 6. The manual SmartDiag `/digest` includes the SmartDiag test
+  department and excludes OzReply. Operators can keep adding `/fix` notes between exports.
+- `/pay` is the operator topic command for both website payments and direct СБП transfers. Update the shared LHC template in bot 121,
+  trigger 2167. See [topic commands](agent-docs/suggestions.md#topic-commands-file-captions-fix).
 - E-mail: bot 1 has `mail_topics = 1` and the mail departments 9–11 (sales/support/service). Mail sync runs in resque
   (`lhc_mailconv` queue, 4 workers) — restart `lhc-resque` after changing `TelegramMailTopics.php`. Auto-reply to direct
   e-mails is core LHC, not this fork: webhook 222 `mail.conversation_started` → bot 123 trigger 2169 (action «mail»), skipped
@@ -84,8 +87,8 @@ there is not forwarded again (`isTopicMessageAlreadySent`) — that is how opera
 | File | What |
 |---|---|
 | `agent-docs/suggestions.md` | Operator reply suggestions (`!?`), "/" topic menu, file captions, `/fix` requests |
-| `agent-docs/business-routing.md` | Incoming channels, native business handoffs, operator aliases and closed-chat warnings |
-| `agent-docs/order-gate.md` | Native LHC purchase collection: regex/files, repeat limiter, routes and rollback; no custom PHP handler |
+| `agent-docs/business-routing.md` | Incoming channels, waiting reminders, native handoffs, MAX forwarded photos and operator warnings |
+| `agent-docs/order-gate.md` | Native LHC purchase collection and routing. The `SmartiPurchaseReference` provider finds an order number the visitor gave earlier for a paid activation. |
 | `agent-docs/upstream.md` | Webhook secret token, open upstream PRs, how to build PR branches and sync with upstream |
 
 Server map: `/root/AGENTS.md`. LHC core notes: `/var/www/html/livehelperchat/AGENTS.md`.

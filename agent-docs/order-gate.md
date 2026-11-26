@@ -12,6 +12,7 @@ collectors per marketplace. This replaces the 2026-11-14 source-menu flow.
 | 2082, 2185, 2184 | Existing activation/free-test routing, paid-purchase guard and queue |
 | 2035 → 2194 → 2183 | While consented purchase intake is pending, a visitor message containing only 12 digits is stored directly and resumes the saved route |
 | 2176 | One prompt accepting order number, serial or purchase screenshot; Return on the same message |
+| 2176 → 2195 → 2183 | When a visitor already supplied a single SmartDiag order number for a paid activation in the same chat, reuse it as unverified evidence |
 | 2068 → 2183 | Dispatch `submit_purchase_details` before normal AI action/summary reset |
 | 2183 | Native consent/state/type/reference/file guards, save attributes, restore original handoff |
 | 2031 → 2189 | AI clarification while pending, with Return on that latest message |
@@ -36,6 +37,8 @@ During collection, a repeat handoff in 2045, 2185 or 2176 goes to 2190 before it
 the saved route or summary. The Return button still cancels through 2174. The collection actions
 save the operator-facing purchase attributes without queuing client-side panel refreshes in
 `operation_admin`, which can fill up when operators use Telegram.
+
+For paid activation, the `smarti_visitor_order` condition reads the current chat’s visitor messages through the triggering turn after consent. An explicitly supplied SmartDiag order number must be unambiguous. Quotes and identifiers supplied only by the model or operator cannot satisfy it. Native LHC exposes the current turn to conditions, but cannot search earlier visitor messages by author. The condition returns evidence only; the existing 2183 actions still perform all collection, state changes and routing.
 
 ## Native guards and state
 

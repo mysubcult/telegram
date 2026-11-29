@@ -104,6 +104,8 @@ foreach ([
 }
 $result = $run($parseError, [429, ['ok' => false, 'error_code' => 429, 'description' => 'Too Many Requests']]);
 expectFallback(count($requests) === 2 && $result['http_code'] === 429 && !isset($result['id']), 'Failed fallback must remain a final failure, without a third attempt');
+$result = $run($parseError, $parseError);
+expectFallback(count($requests) === 2 && $result['http_code'] === 400, 'A second entity rejection must remain final, without recursive retries');
 $run($parseError, $success, 'Second independent message');
 expectFallback($requests[1]['body']['text'] === 'Second independent message', 'Separate requests must not reuse stale source');
 $run($parseError, $success, 'Edited message', ['suburl' => '/bot123:synthetic/editMessageText']);

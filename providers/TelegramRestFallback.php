@@ -9,7 +9,7 @@ final class TelegramRestFallback
 
     public static function beforeRequest($event)
     {
-        if ((int)$event['restapi']->id === 12) {
+        if ((int)$event['restapi']->id === 12 && !isset($event['method'][self::TRACE])) {
             // Request-local object survives the native method copy and split-message calls.
             $event['method'][self::TRACE] = (object)['used' => false, 'request' => null];
         }

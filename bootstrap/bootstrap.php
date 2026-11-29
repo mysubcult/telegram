@@ -31,6 +31,9 @@ class erLhcoreClassExtensionLhctelegram
         $dispatcher->listen('chat.rest_api_before_request', \LiveHelperChatExtension\lhctelegram\providers\SmartiRest::class . '::beforeRequest');
         $dispatcher->listen('chat.rest_api_make_request', \LiveHelperChatExtension\lhctelegram\providers\SmartiRest::class . '::sending');
         $dispatcher->listen('chat.rest_api_after_request', \LiveHelperChatExtension\lhctelegram\providers\SmartiRest::class . '::afterRequest');
+        $dispatcher->listen('chat.rest_api_before_request', \LiveHelperChatExtension\lhctelegram\providers\TelegramRestFallback::class . '::beforeRequest');
+        $dispatcher->listen('chat.rest_api_make_request', \LiveHelperChatExtension\lhctelegram\providers\TelegramRestFallback::class . '::sending');
+        $dispatcher->listen('chat.rest_api_after_request', \LiveHelperChatExtension\lhctelegram\providers\TelegramRestFallback::class . '::afterRequest');
         $dispatcher->listen('chat.dynamic_array', \LiveHelperChatExtension\lhctelegram\providers\SmartiVisitorContext::class . '::populate');
         $dispatcher->listen('chat.genericbot_event_handler', \LiveHelperChatExtension\lhctelegram\providers\SmartiSerialFollowup::class . '::claim');
         $dispatcher->listen('chat.genericbot_event_handler', \LiveHelperChatExtension\lhctelegram\providers\SmartiPurchaseReference::class . '::fromVisitorMessages');

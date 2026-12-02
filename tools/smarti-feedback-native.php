@@ -47,7 +47,8 @@ PROMPT;
         $body = str_replace('"__SD_FEEDBACK_INPUT__"', '{{lhc.var.sd_feedback_input}}', $body);
         return ['host'=>'https://api.deepseek.com','log_code'=>false,'sr_body'=>false,'log_audit'=>false,'log_system'=>false,'ecache'=>false,
             'parameters'=>[['id'=>'feedbackClassify','name'=>'Классификация обратной связи','method'=>'POST','suburl'=>'/chat/completions',
-                'authorization'=>'bearer','auth_bearer'=>$key,'api_key_location'=>'header','query'=>[],'header'=>[['id'=>'contentType','key'=>'Content-Type','value'=>'application/json']],
+                // Native raw JSON mode adds Content-Type itself. A duplicate causes DeepSeek HTTP 415.
+                'authorization'=>'bearer','auth_bearer'=>$key,'api_key_location'=>'header','query'=>[],'header'=>[],
                 'conditions'=>[],'postparams'=>[],'userparams'=>[],'body_request_type'=>'raw','body_request_type_content'=>'json','body_raw'=>$body,'max_execution_time'=>20,
                 'output'=>[
                     ['id'=>'feedback_success','key'=>'','value'=>'','success_name'=>'JSON классификации','success_header'=>'200','output_priority'=>10,

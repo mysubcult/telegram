@@ -38,6 +38,8 @@
 
 ## REST и квоты
 
+Native raw JSON mode сам добавляет `Content-Type: application/json`. Не задавать этот заголовок второй раз в REST 116: DeepSeek возвращает HTTP 415, и штатный callback безопасно продолжает поддержку с `kind=uncertain` без метки отзыва. Исправлено 02.12.2026 в действующей конфигурации и шаблоне миграции. Пять прежних неуспешных классификаций не переобрабатываются по решению владельца. REST-конфигурация загружается из БД при выполнении фонового задания; для этой правки перезапуск Resque или сброс кэша не требуется.
+
 Прямой `https://api.deepseek.com/chat/completions`, модель `deepseek-flash`, `thinking.type=disabled`, `response_format.type=json_object`, `max_tokens=400`, `temperature=0`, timeout 20 секунд. Поиск, tools и изменение основного Worker отсутствуют. Секрет берётся при запуске миграции из защищённого `/root/.secrets-smarti-test.env`, ключ `DEEPSEEK_API_KEY`; не печатается и не попадает в manifest. Логирование сырых запросов и ответов выключено.
 
 ## Миграция и откат
@@ -66,6 +68,8 @@ Manifest содержит символические ID `group`, `rest_api`, `ti
 У чатов без назначенного оператора ядро отправляет финальный auto-responder через `chat.before_auto_responder_msg_saved` (Telegram/MAX hooks 205/206). Continuous dispatcher затем повторно публикует те же сообщения как `chat.web_add_msg_admin`. Поэтому outgoing hooks 204/207 дополнены условием `(auto_responder_cl_msg != 1 OR sd_feedback.phase != closing)` в каждой существующей OR-группе. При закрытии обратной связи остаётся единственная отправка через 205/206; остальные сообщения и сценарии используют прежние условия. Миграция сохраняет и восстанавливает configuration/updated_at этих двух hooks вместе с остальной конфигурацией.
 
 ## Проверка
+
+`tests/SmartiFeedbackAsyncTest.php` проверяет реальный native enqueue и `erLhcoreClassLHCBotWorker::perform()` с рабочей REST-конфигурацией, изолированными временными таблицами и перехваченными исходящими событиями. По умолчанию HTTP подменён; явный флаг `--live-synthetic` разрешает один запрос к классификатору только с фиксированным синтетическим текстом. Проверяет единственный Content-Type, успешную маршрутизацию, JSON и метку исходного сообщения. Запуск из `lhc_web/`: `sudo -u www-data php extension/lhctelegram/tests/SmartiFeedbackAsyncTest.php`. Реальный синтетический прогон после исправления 02.12.2026 получил HTTP 200 и `feedback_only`.
 
 `tests/SmartiFeedbackTest.php` проверяет провайдер и безопасное восстановление чатов при откате. Выполнять также от `www-data`, чтобы проверить реальную доступность файлов и автозагрузку.
 

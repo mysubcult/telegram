@@ -1726,8 +1726,17 @@ class TelegramLiveHelperChatOperator {
                 }
             } catch (\GuzzleHttp\Exception\TransferException | \Longman\TelegramBot\Exception\TelegramException $e) {
                 // A missing operator-topic receipt must not fail a visitor webhook or a delivered bot reply.
-                // The next topic event resumes at the last acknowledged item. Request URLs contain the bot token.
-                self::logTopicError('Operator topic delivery failed (' . get_class($e) . '); cursor retained', $chat->id);
+                // DNS and connection refusal cannot have delivered the request. Let the workflow resume
+                // from the last receipt even if the visitor never sends another message. Timeouts and
+                // unknown transport errors can have delivered it, so do not schedule their replay.
+                $errno = $e instanceof \GuzzleHttp\Exception\ConnectException
+                    ? (int)($e->getHandlerContext()['errno'] ?? 0) : 0;
+                $deferred = in_array($errno, [6, 7], true)
+                    && TelegramTopicRetry::defer($tchat->id, $chat->id, 'messages', 60);
+                // Log only a numeric transport code: exception URLs contain the bot token.
+                self::logTopicError('Operator topic delivery failed (' . get_class($e)
+                    . ($errno ? ', cURL ' . $errno : '') . '); cursor retained'
+                    . ($deferred ? '; retry deferred' : ''), $chat->id);
             } finally {
                 self::releaseTelegramMessageLock($tchat->id, $namespace);
             }

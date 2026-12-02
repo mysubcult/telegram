@@ -173,6 +173,33 @@ try {
         'Retry must drain only the unacknowledged messages, once each');
     check((int)$topic->last_msg_id === (int)$third->id && !Retry::pending($topic->id, $chat->id), 'Completed delivery remained pending');
 
+    // A definite pre-connect failure can be retried even when the chat goes quiet.
+    $fourth = addMessage($chat, 'message waiting for connection');
+    $before = count($history);
+    $earliest = microtime(true) + 60;
+    $http->append(new ConnectException('Mock connection refused', new Request('POST', 'https://example.invalid/'), null, ['errno' => 7]));
+    Operator::messageAdded(['chat' => $chat, 'msg' => $fourth]);
+    $topic = \erLhcoreClassModelTelegramChat::fetch($topic->id, false);
+    check((int)$topic->last_msg_id === (int)$third->id && Retry::pending($topic->id, $chat->id), 'Connection refusal did not retain and defer cursor');
+    Retry::runDue([]);
+    check(count($history) === $before + 1, 'Connection retry ran before its deadline');
+    expireRetry($redis, $key, $earliest);
+    $http->append(sentMessage(2005));
+    Retry::runDue([]);
+    Retry::runDue([]);
+    $topic = \erLhcoreClassModelTelegramChat::fetch($topic->id, false);
+    check((int)$topic->last_msg_id === (int)$fourth->id && !Retry::pending($topic->id, $chat->id)
+        && count($history) === $before + 2, 'Connection recovery did not deliver exactly once');
+
+    $fifth = addMessage($chat, 'message with unknown delivery outcome');
+    $before = count($history);
+    $http->append(new ConnectException('Mock timeout', new Request('POST', 'https://example.invalid/'), null, ['errno' => 28]));
+    Operator::messageAdded(['chat' => $chat, 'msg' => $fifth]);
+    Retry::runDue([]);
+    $topic = \erLhcoreClassModelTelegramChat::fetch($topic->id, false);
+    check((int)$topic->last_msg_id === (int)$fourth->id && !Retry::pending($topic->id, $chat->id)
+        && count($history) === $before + 1, 'Ambiguous timeout was acknowledged or scheduled');
+
     $chat = makeChat($department->id);
     $first = addMessage($chat, 'waiting for the initial card');
     $before = count($history);

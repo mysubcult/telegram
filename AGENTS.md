@@ -71,6 +71,10 @@ there is not forwarded again (`isTopicMessageAlreadySent`) — that is how opera
 - Back up before touching live data: `/root/lhc-production-backups/<what>-<date>/`.
 - Resque workers keep settings and loaded classes in memory: after changing `settings.ini.php` or code used by a
   job, run `systemctl restart lhc-resque`.
+- Operator topic delivery retains the last acknowledged message cursor on transport failures. A cURL DNS failure
+  (6) or connection refusal (7) defers the drain for at least 60 seconds via `TelegramTopicRetry`; the workflow
+  can recover even if the chat is quiet. Timeouts (28) and unknown outcomes are not automatically replayed,
+  because Telegram may have accepted the message. Audit entries retain the numeric cURL code without request URLs.
 - Tests (from `lhc_web/`):
   - `sudo -u www-data php extension/lhctelegram/tests/TelegramSuggestTest.php`
   - `php extension/lhctelegram/tests/TelegramReplyContractTest.php`

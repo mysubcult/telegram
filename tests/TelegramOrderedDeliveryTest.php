@@ -5,6 +5,15 @@ require_once __DIR__.'/../../../ezcomponents/Base/src/base.php';
 spl_autoload_register(['ezcBase','autoload'],true,false);
 \erLhcoreClassSystem::init();\ezcBaseInit::setCallback('ezcInitDatabaseInstance','erLhcoreClassLazyDatabaseConfiguration');
 require_once __DIR__.'/../bootstrap/bootstrap.php';
+require_once __DIR__.'/../../lhcphpresque/bootstrap/bootstrap.php';
+require_once __DIR__.'/../../lhcphpresque/classes/lhpredis.php';
+$telegram = new \erLhcoreClassExtensionLhctelegram();
+$telegram->settings = ['topic_sources' => []];
+$extensions = new \ReflectionProperty(\erLhcoreClassModule::class, 'extensionsBootstraps');
+$extensions->setValue(null, [
+    'erLhcoreClassExtensionLhctelegram' => $telegram,
+    'erLhcoreClassExtensionLhcphpresque' => new \erLhcoreClassExtensionLhcphpresque(),
+]);
 require_once __DIR__.'/../classes/erlhcoreclassmodeltelegrambot.php';
 require_once __DIR__.'/../classes/erlhcoreclassmodeltelegramchat.php';
 require_once __DIR__.'/../providers/TelegramLiveHelperChatOperator.php';

@@ -8,8 +8,10 @@ namespace LiveHelperChatExtension\lhctelegram\providers;
  * - "429 Too Many Requests": Telegram says how long to wait (parameters.retry_after). Short waits are honoured and
  *   the call is repeated, so a burst of messages (e.g. many chats at once in one group, ~20 messages a minute per
  *   group) is delayed instead of lost. Longer waits are not slept through: the call fails as before.
+ * - cURL DNS failure (6) or connection failure (7): retry with a short delay, using the same retry limit.
+ *   A timeout or unknown transport outcome is never retried, as Telegram might already have accepted the call.
  * - Every refused call (HTTP 4xx/5xx) goes to the audit log (category telegram_api_error) with the method and
- *   Telegram's description, so failed deliveries are visible in "System → Audit log". The bot token is never logged.
+ *   Telegram's description. Final connection failures are logged with a numeric error code only, never a request URL.
  */
 class TelegramApiClient
 {
@@ -59,6 +61,12 @@ class TelegramApiClient
             $response = $exception->getResponse();
         }
         $wait = self::retryAfter($response);
+        if ($response === null && $exception instanceof \GuzzleHttp\Exception\ConnectException) {
+            $errno = (int)($exception->getHandlerContext()['errno'] ?? 0);
+            if (in_array($errno, [6, 7], true)) {
+                $wait = 1;
+            }
+        }
         if ($wait === null || $retries >= self::MAX_RETRIES || $wait > self::MAX_WAIT_SECONDS) {
             return false;
         }
@@ -67,7 +75,11 @@ class TelegramApiClient
         if (!$body->isSeekable()) {
             return false;
         }
-        $body->rewind();
+        try {
+            $body->rewind();
+        } catch (\RuntimeException $error) {
+            return false;
+        }
         self::$lastWait = max(1, $wait);
         return true;
     }
@@ -89,6 +101,11 @@ class TelegramApiClient
                 }, function ($reason) use ($request) {
                     if ($reason instanceof \GuzzleHttp\Exception\RequestException && $reason->hasResponse()) {
                         self::logFailure(basename($request->getUri()->getPath()), $reason->getResponse());
+                    } elseif ($reason instanceof \GuzzleHttp\Exception\ConnectException) {
+                        $method = basename($request->getUri()->getPath());
+                        $method = preg_match('/^[a-zA-Z][a-zA-Z0-9_]*$/D', $method) ? $method : 'Bot API';
+                        $errno = (int)($reason->getHandlerContext()['errno'] ?? 0);
+                        self::writeAudit($method . ': connection failure (cURL ' . $errno . ')');
                     }
                     return \GuzzleHttp\Promise\Create::rejectionFor($reason);
                 });
@@ -105,8 +122,15 @@ class TelegramApiClient
                 return;
             }
         }
+        self::writeAudit($method . ': ' . $response->getStatusCode() . ' ' . $description);
+    }
+
+    private static function writeAudit($message)
+    {
+        // Also mask plain and URL-encoded credentials if Telegram echoes them in a description.
+        $message = preg_replace('~[0-9]+(?::|%(?:25)*3a)[a-z0-9_-]{20,}~i', '[redacted]', $message);
         try {
-            \erLhcoreClassLog::write($method . ': ' . $response->getStatusCode() . ' ' . $description,
+            \erLhcoreClassLog::write($message,
                 \ezcLog::SUCCESS_AUDIT,
                 array(
                     'source' => 'lhc',

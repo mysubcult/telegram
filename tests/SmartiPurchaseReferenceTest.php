@@ -64,6 +64,52 @@ try {
     };
 
     $reset();
+    $number = '123456789012';
+    $serialState = ['ai_action_args' => array_merge($state['ai_action_args'], ['serial_number' => $number])];
+    $reset($serialState);
+    $msg(0, $number, $chat->id + 10);
+    $msg(-2, $number);
+    $msg(1, $number);
+    $serialQuote = $msg(0, "[quote=123]{$number}[/quote]Подскажите");
+    checkVisitorOrder(!$branch($serialQuote), 'Do not reuse serial from other chat, operator, bot or quote');
+    $forward = $msg(0, "↪️ Пересланное сообщение:\n$number");
+    checkVisitorOrder(!$branch($forward), 'Do not reuse forwarded serial');
+    $link = $msg(0, "https://example.test/$number");
+    checkVisitorOrder(!$branch($link), 'Do not reuse serial embedded in URL');
+    $serialText = $msg(0, "Серийный номер: $number");
+    $paid = $msg(0, 'Оплатил подписку');
+    $params = ['chat'=>$chat,'msg'=>$paid];
+    checkVisitorOrder(!$branch($serialQuote), 'Later serial stays outside the turn');
+    $reset(['ai_action_args' => array_merge($state['ai_action_args'], ['serial_number' => '222222222222'])]);
+    checkVisitorOrder(!$branch($paid), 'Serial must match the current paid activation tool call');
+    foreach (['pd_consent'=>'', 'sd_order_pending'=>'', 'sd_order_return'=>'support', 'sd_activation_task'=>'test_access'] as $key=>$value) {
+        $reset(array_merge($serialState, [$key=>$value]));
+        checkVisitorOrder(!$branch($paid), 'Unexpected serial reuse for '.$key);
+    }
+    $reset($serialState);
+    erLhcoreClassGenericBotActionCommand::process($chat,$actions['rememberActivation'],$intake,$params);
+    checkVisitorOrder((int)$branch($paid) === (int)$helper->id, 'Unique earlier serial reaches native helper');
+    erLhcoreClassGenericBotActionCommand::process($chat,$helper->actions_front[0],$helper,$params);
+    checkVisitorOrder($chat->chat_variables_array['ai_action_args']['kind'] === 'serial' && $chat->chat_variables_array['ai_action_args']['reference'] === $number, 'Native helper preserves exact serial kind and reference');
+    foreach ($collectActions as $action) {
+        if ($action['_id'] === 'removePurchaseProcess') break;
+        if ($action['type'] === 'conditions') {
+            $decision = erLhcoreClassGenericBotActionConditions::process($chat,$action,$collect,$params);
+            checkVisitorOrder(empty($decision['status']), 'Serial rejected by '.$action['_id']);
+        } else {
+            erLhcoreClassGenericBotActionCommand::process($chat,$action,$collect,$params);
+        }
+    }
+    $attributes = array_column($chat->additional_data_array, 'value', 'identifier');
+    checkVisitorOrder($chat->chat_variables_array['sd_purchase_ready'] === '1' && $chat->chat_variables_array['sd_order_pending'] === '', 'Serial intake completed');
+    checkVisitorOrder($attributes['sd_purchase_number'] === $number && str_contains($attributes['sd_purchase_context'], 'не проверены'), 'Serial remains unverified');
+    checkVisitorOrder($chat->chat_variables_array['ai_action_args']['summary'] === $state['ai_action_args']['summary'], 'Original handoff summary preserved');
+    $resume = erLhcoreClassGenericBotActionConditions::process($chat,$collectActions['purchaseResume'],$collect,$params);
+    checkVisitorOrder((int)$resume['trigger_id'] === 2082, 'Serial uses existing activation route');
+    $reset($serialState);
+    $other = $msg(0, 'Серийный номер: 222222222222');
+    checkVisitorOrder(!$branch($other), 'Conflicting serials require clarification');
+    $reset();
     $order = 'SD-20261125-A9C1E0';
     $msg(0, "Заказ $order", $chat->id + 10);
     $msg(-2, "Заказ $order");

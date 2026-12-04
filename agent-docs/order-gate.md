@@ -12,7 +12,7 @@ collectors per marketplace. This replaces the 2026-11-14 source-menu flow.
 | 2082, 2185, 2184 | Existing activation/free-test routing, paid-purchase guard and queue |
 | 2035 → 2194 → 2183 | While consented purchase intake is pending, a visitor message containing only 12 digits is stored directly and resumes the saved route |
 | 2176 | One prompt accepting order number, serial or purchase screenshot; Return on the same message |
-| 2176 → 2195 → 2183 | When a visitor already supplied a single SmartDiag order number for a paid activation in the same chat, reuse it as unverified evidence |
+| 2176 → 2195 → 2183 | Reuse a single SmartDiag order number or an unambiguous serial already supplied by the visitor for paid activation in the same chat, as unverified evidence |
 | 2068 → 2183 | Dispatch `submit_purchase_details` before normal AI action/summary reset |
 | 2183 | Native consent/state/type/reference/file guards, save attributes, restore original handoff |
 | 2031 → 2189 | AI clarification while pending, with Return on that latest message |
@@ -41,9 +41,9 @@ save the operator-facing purchase attributes without queuing client-side panel r
 Once consent is recorded and paid activation intake is pending, the `smarti_visitor_order` condition in
 `providers/SmartiPurchaseReference.php` searches the visitor’s own messages in this chat up to and including
 the triggering message. This includes messages sent before consent. One explicitly supplied SmartDiag order
-number can be reused. Quotes are skipped, and conflicting numbers leave the normal intake prompt in place.
+number takes precedence. Otherwise a 12-digit serial can be reused only when it was supplied explicitly by the visitor (alone, with a serial label, or with an unambiguous shell label) and matches the current paid-activation tool call. Quotes, forwarded serials and numbers embedded in links are not evidence. Conflicting serials or order references leave the normal intake prompt in place.
 Native conditions see the current turn. The provider supplies the missing lookup by message author.
-Trigger 2195 passes the result to 2183, which records the evidence as unverified and resumes the saved route.
+Trigger 2195 passes the request-local kind, reference and details to 2183, which records the evidence as unverified and resumes the saved route. No additional confirmation of payment or ownership is implied.
 
 ## Native guards and state
 
@@ -81,7 +81,7 @@ The existing business audit covers 12 channel/direction routes, hours, operator
 aliases, consent and 66 condition references. Live model OCR quality was not
 tested by these isolated checks.
 
-Backup: `/root/lhc-production-backups/order-delivery-2026-11-17/` (`config.sql`).
+Backups: `/root/lhc-production-backups/order-delivery-2026-11-17/` (`config.sql`); serial reuse 04.12.2026: `/root/lhc-production-backups/digest-serial-20261204/` (trigger rows and original provider/test).
 Restore individual trigger/REST rows selectively; preserve unrelated later edits.
 Clear LHC cache and restart `lhc-resque` after configuration changes.
 

@@ -90,6 +90,9 @@ try {
     $makeFile(11, 'outside.txt', 'txt', 'outside');
     rename('var/storagemail/11', 'outside');
     $files[count($files)-1]->file_path_server = 'outside';
+    $makeFile(12, 'native-unassigned.txt', 'txt', 'native mail file with no conversation field', 0);
+    $makeFile(13, 'wrong-message.txt', 'txt', 'different message', 0);
+    $files[count($files)-1]->message_id = 987;
     $descriptors = array_map(static function ($f) {
         return ['id' => $f->id, 'name' => $f->name, 'restricted_file' => $f->id === 8];
     }, $files);
@@ -108,12 +111,12 @@ try {
         static function ($name, $reason, $id) use (&$notices) {
             $notices[$id] = $reason;
         });
-    expectMailTopic(array_keys($uploads) === ['Счёт & данные.txt', 'failed.txt', 'last.txt', '_safe.txt'],
+    expectMailTopic(array_keys($uploads) === ['Счёт & данные.txt', 'failed.txt', 'last.txt', '_safe.txt', 'native-unassigned.txt'],
         'only eligible files upload, duplicate descriptor ignored and later uploads continue after failure');
     expectMailTopic($uploads['Счёт & данные.txt'][1] === 'synthetic data', 'actual file content is sent');
-    expectMailTopic(count($notices) === 8,
+    expectMailTopic(count($notices) === 9,
         'failure notices are emitted for blocked, missing and failed files');
-    foreach ([2, 3, 4, 5, 7, 8, 10, 11] as $failed) {
+    foreach ([2, 3, 4, 5, 7, 8, 10, 11, 13] as $failed) {
         expectMailTopic(isset($notices[$failed]), 'missing notice for attachment ' . $failed);
     }
     expectMailTopic(str_contains($notices[3], 'PDF'), 'suspicious PDF must remain in LHC');

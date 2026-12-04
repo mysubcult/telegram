@@ -8,7 +8,9 @@ descriptor list are not forwarded separately.
 
 The original files remain in LHC. Only files of the current mail and conversation, stored in
 `var/storagemail`, are eligible. The bot does not generate public download URLs or fetch missing
-files from IMAP. When LHC restricts downloads, the shared group has no individual restricted
+files from IMAP. Native file rows can have `conversation_id=0`; in this case require the exact
+parent `message_id` and the already validated parent mail conversation. Reject a conflicting
+nonzero conversation ID. When LHC restricts downloads, the shared group has no individual restricted
 download privilege: only publicly permitted extensions may be uploaded. Configured suspicious
 PDF and image verification restrictions also apply. Uploads must be nonempty and no larger than
 50 MiB; each document is staged under a private temporary directory, removed after the attempt.

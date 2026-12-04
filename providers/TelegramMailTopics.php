@@ -163,7 +163,12 @@ class TelegramMailTopics
     {
         $byId = array();
         foreach ($files as $file) {
-            if (is_object($file) && (int)$file->message_id === $mailId && (int)$file->conversation_id === $conversationId) {
+            // Some native LHC file rows keep conversation_id=0. The parent
+            // mail's conversation was checked before forwardAttachments; the
+            // exact message_id still binds this file to that mail. A nonzero
+            // conflicting conversation is never accepted.
+            if (is_object($file) && (int)$file->message_id === $mailId
+                && in_array((int)$file->conversation_id, [0, $conversationId], true)) {
                 $byId[(int)$file->id] = $file;
             }
         }

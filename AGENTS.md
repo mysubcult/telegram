@@ -33,6 +33,10 @@ is served on the next request (opcache validates timestamps), there is no build 
   (`lhc_mailconv` queue, 4 workers) — restart `lhc-resque` after changing `TelegramMailTopics.php`. Auto-reply to direct
   e-mails is core LHC, not this fork: webhook 222 `mail.conversation_started` → bot 123 trigger 2169 (action «mail»), skipped
   for our own domain (form letters come from `site@`, the site confirms them itself) and noreply senders.
+  LHC `mail->attachments` returns arrays, not file objects. Mail topic cards display the attachment count and names
+  (at most three names) and link to the authenticated conversation; original documents remain in LHC under its
+  download restrictions. Do not treat `has_attachment` as an exact file count or automatically forward attachments
+  into Telegram without an explicit decision on that workflow. Test: `php tests/TelegramMailTopicsTest.php`.
 
 ## Code map
 

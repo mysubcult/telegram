@@ -51,4 +51,9 @@ $mail = (object)[
 $customer = TelegramMailTopics::getCustomer($mail);
 expectMailTopic($customer['email'] === 'ivan@customer.test', 'plain e-mail: customer is the sender');
 
+expectMailTopic(TelegramMailTopics::formatAttachments([]) === '', 'no attachment line without files');
+expectMailTopic(TelegramMailTopics::formatAttachments([['name' => 'Счёт & <документ>.pdf']]) === '📎 Вложения (1): Счёт &amp; &lt;документ&gt;.pdf', 'array descriptors and safe HTML names');
+expectMailTopic(TelegramMailTopics::formatAttachments([['name' => '']]) === '📎 Вложения (1): Файл без названия', 'unnamed attachment is visible');
+expectMailTopic(str_contains(TelegramMailTopics::formatAttachments(array_fill(0, 5, ['name' => 'test.pdf'])), 'и ещё 2'), 'long list has an explicit remainder');
+
 echo "TelegramMailTopicsTest: OK\n";

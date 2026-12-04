@@ -175,20 +175,39 @@ class TelegramMailTopics
             $lines[] = self::html($text);
         }
 
-        $attachments = array();
-        foreach ($mail->attachments as $file) {
-            $attachments[] = self::html((string)$file->name);
-        }
-        if (!empty($attachments)) {
-            $lines[] = '📎 ' . implode(', ', $attachments);
+        $attachments = self::formatAttachments((array)$mail->attachments);
+        if ($attachments !== '') {
+            $lines[] = $attachments;
         }
 
         $url = self::getConversationUrl($conversation);
         if ($url !== '') {
-            $lines[] = '🔗 <a href="' . htmlspecialchars($url, ENT_QUOTES) . '">Live Helper Chat</a>';
+            $lines[] = '🔗 <a href="' . htmlspecialchars($url, ENT_QUOTES) . '">' . ($attachments !== '' ? 'Открыть письмо и вложения в Live Helper Chat' : 'Live Helper Chat') . '</a>';
         }
 
         return implode("\n\n", $lines);
+    }
+
+    // LHC exposes attachment descriptors as arrays. Keep file access in the back office,
+    // where the logged-in operator's download restrictions are enforced.
+    public static function formatAttachments(array $files)
+    {
+        if (!$files) {
+            return '';
+        }
+        $names = array();
+        foreach (array_slice($files, 0, 3) as $file) {
+            $name = trim((string)(((array)$file)['name'] ?? ''));
+            if ($name === '') {
+                $name = 'Файл без названия';
+            }
+            if (mb_strlen($name) > 80) {
+                $name = mb_substr($name, 0, 79) . '…';
+            }
+            $names[] = self::html($name);
+        }
+        $more = count($files) - count($names);
+        return '📎 Вложения (' . count($files) . '): ' . implode(', ', $names) . ($more > 0 ? ' и ещё ' . $more : '');
     }
 
     /**

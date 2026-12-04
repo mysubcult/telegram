@@ -33,10 +33,10 @@ is served on the next request (opcache validates timestamps), there is no build 
   (`lhc_mailconv` queue, 4 workers) — restart `lhc-resque` after changing `TelegramMailTopics.php`. Auto-reply to direct
   e-mails is core LHC, not this fork: webhook 222 `mail.conversation_started` → bot 123 trigger 2169 (action «mail»), skipped
   for our own domain (form letters come from `site@`, the site confirms them itself) and noreply senders.
-  LHC `mail->attachments` returns arrays, not file objects. Mail topic cards display the attachment count and names
-  (at most three names) and link to the authenticated conversation; original documents remain in LHC under its
-  download restrictions. Do not treat `has_attachment` as an exact file count or automatically forward attachments
-  into Telegram without an explicit decision on that workflow. Test: `php tests/TelegramMailTopicsTest.php`.
+  LHC `mail->attachments` returns arrays, not file objects. Mail topic cards display the count and names (at most
+  three names) and link to the authenticated conversation. Per owner decision 04.12.2026, permitted incoming mail
+  attachments are uploaded as documents in the same topic after the message is acknowledged. Keep LHC restrictions,
+  authenticated fallback and no automatic replay of ambiguous uploads; see [mail attachments](agent-docs/mail-attachments.md).
 
 ## Code map
 
@@ -96,7 +96,8 @@ there is not forwarded again (`isTopicMessageAlreadySent`) — that is how opera
 |---|---|
 | `agent-docs/suggestions.md` | Operator reply suggestions (`!?`), "/" topic menu, file captions, `/fix` requests |
 | `agent-docs/business-routing.md` | Incoming channels, waiting reminders, native handoffs, MAX forwarded photos and operator warnings |
-| `agent-docs/order-gate.md` | Native LHC purchase collection and routing. The `SmartiPurchaseReference` provider finds an order number the visitor gave earlier for a paid activation. |
+| `agent-docs/order-gate.md` | Native LHC purchase collection and routing. `SmartiPurchaseReference` reuses a visitor's explicit order number or unambiguous matching serial in paid activation, as unverified evidence. |
+| `agent-docs/mail-attachments.md` | Incoming e-mail documents in operator Telegram topics, download restrictions and fallback. |
 | `agent-docs/upstream.md` | Webhook secret token, open upstream PRs, how to build PR branches and sync with upstream |
 
 Server map: `/root/AGENTS.md`. LHC core notes: `/var/www/html/livehelperchat/AGENTS.md`.

@@ -56,4 +56,81 @@ expectMailTopic(TelegramMailTopics::formatAttachments([['name' => 'Счёт & <�
 expectMailTopic(TelegramMailTopics::formatAttachments([['name' => '']]) === '📎 Вложения (1): Файл без названия', 'unnamed attachment is visible');
 expectMailTopic(str_contains(TelegramMailTopics::formatAttachments(array_fill(0, 5, ['name' => 'test.pdf'])), 'и ещё 2'), 'long list has an explicit remainder');
 
+// No network, database or production mail files are used. Build synthetic storage
+// in an isolated private temp directory and inject the Telegram transport.
+require_once __DIR__ . '/../../../lib/vendor_lhc/LiveHelperChat/mailConv/helpers/ValidationHelper.php';
+$cwd = getcwd();
+$fixtureDir = sys_get_temp_dir() . '/lhc_mail_test_' . bin2hex(random_bytes(12));
+mkdir($fixtureDir, 0700);
+mkdir($fixtureDir . '/var/storagemail', 0700, true);
+chdir($fixtureDir);
+try {
+    $files = [];
+    $makeFile = static function ($id, $name, $extension, $content, $conv = 123) use (&$files) {
+        $path = 'var/storagemail/' . $id;
+        file_put_contents($path, $content);
+        $files[] = (object)['id' => $id, 'message_id' => 456, 'conversation_id' => $conv,
+            'name' => $name, 'extension' => $extension, 'file_path_server' => $path];
+        return $path;
+    };
+    $makeFile(1, 'Счёт & данные.txt', 'txt', 'synthetic data');
+    $makeFile(2, 'restricted.zip', 'zip', 'restricted type');
+    $makeFile(3, 'danger.pdf', 'pdf', "%PDF-1.4\n/JavaScript\n");
+    $makeFile(4, 'wrong.txt', 'txt', 'other conversation', 987);
+    $makeFile(5, 'failed.txt', 'txt', 'failed upload');
+    $makeFile(6, 'last.txt', 'txt', 'last upload');
+    $large = $makeFile(7, 'large.txt', 'txt', 'x');
+    $handle = fopen($large, 'r+');
+    ftruncate($handle, TelegramMailTopics::ATTACHMENT_LIMIT + 1);
+    fclose($handle);
+    $makeFile(8, 'restricted-descriptor.txt', 'txt', 'blocked');
+    $makeFile(9, '../safe.txt', 'txt', 'safe name');
+    $makeFile(10, 'absent.txt', 'txt', 'removed');
+    unlink('var/storagemail/10');
+    $makeFile(11, 'outside.txt', 'txt', 'outside');
+    rename('var/storagemail/11', 'outside');
+    $files[count($files)-1]->file_path_server = 'outside';
+    $descriptors = array_map(static function ($f) {
+        return ['id' => $f->id, 'name' => $f->name, 'restricted_file' => $f->id === 8];
+    }, $files);
+    $descriptors[] = $descriptors[0]; // duplicated LHC descriptor
+    $target = ['chat_id' => -100123, 'message_thread_id' => 111, 'reply_parameters' => ['message_id' => 222]];
+    $uploads = [];
+    $notices = [];
+    TelegramMailTopics::deliverAttachments($descriptors, $files, 456, 123,
+        ['file_download_mode' => 1, 'allowed_extensions_public' => 'txt|pdf',
+            'allowed_extensions_restricted' => 'zip', 'check_suspicious_pdf' => 1], [], $target,
+        static function ($path, $data) use (&$uploads, $target) {
+            expectMailTopic($data === $target, 'all files must stay in the acknowledged mail topic');
+            $uploads[basename($path)] = [$path, file_get_contents($path), fileperms(dirname($path)) & 0777];
+            return basename($path) !== 'failed.txt';
+        },
+        static function ($name, $reason, $id) use (&$notices) {
+            $notices[$id] = $reason;
+        });
+    expectMailTopic(array_keys($uploads) === ['Счёт & данные.txt', 'failed.txt', 'last.txt', '_safe.txt'],
+        'only eligible files upload, duplicate descriptor ignored and later uploads continue after failure');
+    expectMailTopic($uploads['Счёт & данные.txt'][1] === 'synthetic data', 'actual file content is sent');
+    expectMailTopic(count($notices) === 8,
+        'failure notices are emitted for blocked, missing and failed files');
+    foreach ([2, 3, 4, 5, 7, 8, 10, 11] as $failed) {
+        expectMailTopic(isset($notices[$failed]), 'missing notice for attachment ' . $failed);
+    }
+    expectMailTopic(str_contains($notices[3], 'PDF'), 'suspicious PDF must remain in LHC');
+    expectMailTopic(str_contains($notices[7], '50'), 'actual upload size must be enforced');
+    foreach ($uploads as [$path, $contents, $permissions]) {
+        expectMailTopic($permissions === 0700 && !file_exists($path) && !is_dir(dirname($path)), 'private staging files must be cleaned');
+    }
+    expectMailTopic(strlen(TelegramMailTopics::attachmentFilename(str_repeat('я', 200), 'pdf')) <= 200, 'multibyte filename fits filesystem');
+} finally {
+    foreach (glob('var/storagemail/*') as $path) {
+        unlink($path);
+    }
+    unlink('outside');
+    rmdir('var/storagemail');
+    rmdir('var');
+    chdir($cwd);
+    rmdir($fixtureDir);
+}
+
 echo "TelegramMailTopicsTest: OK\n";

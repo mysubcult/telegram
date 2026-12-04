@@ -20,6 +20,7 @@ class TelegramMailTopics
 
     // Longer e-mails are cut; the full text is one click away in the back office.
     const BODY_LIMIT = 3000;
+    const ATTACHMENT_LIMIT = 52428800;
 
     public static function registerListeners($dispatcher)
     {
@@ -51,6 +52,21 @@ class TelegramMailTopics
     }
 
     public static function postMail($bot, $conversation, $mail)
+    {
+        // Serialize the entire conversation for this bot, including topic creation.
+        $namespace = 'mail_topic_' . (int)$bot->id . '_' . (string)$bot->group_chat_id;
+        if (!TelegramLiveHelperChatOperator::acquireTelegramMessageLock($conversation->id, $namespace, 30)) {
+            self::log('Mail topic delivery lock unavailable', $conversation->id);
+            return;
+        }
+        try {
+            self::postMailLocked($bot, $conversation, $mail);
+        } finally {
+            TelegramLiveHelperChatOperator::releaseTelegramMessageLock($conversation->id, $namespace);
+        }
+    }
+
+    private static function postMailLocked($bot, $conversation, $mail)
     {
         new \Longman\TelegramBot\Telegram($bot->bot_api, $bot->bot_username);
 
@@ -106,6 +122,163 @@ class TelegramMailTopics
         $tChat->last_msg_id = $mail->id;
         $tChat->utime = time();
         $tChat->updateThis(array('update' => array('last_msg_id', 'utime')));
+
+        // Commit the acknowledged text cursor first: a replay must never resend files
+        // that Telegram may already have accepted. Failed files remain available in LHC.
+        if ((int)$mail->conversation_id === (int)$conversation->id && (int)$mail->response_type !== \erLhcoreClassModelMailconvMessage::RESPONSE_INTERNAL) {
+            self::forwardAttachments($bot, $tChat, $conversation, $mail, $sendData->getResult()->getMessageId());
+        }
+    }
+
+    private static function forwardAttachments($bot, $tChat, $conversation, $mail, $replyId)
+    {
+        $descriptors = (array)$mail->attachments;
+        if (!$descriptors) {
+            return;
+        }
+        $options = (array)\erLhcoreClassModelChatConfig::fetch('mailconv_options')->data;
+        $fileOptions = (array)\erLhcoreClassModelChatConfig::fetch('file_configuration')->data;
+        $target = array(
+            'chat_id' => $bot->group_chat_id,
+            'message_thread_id' => $tChat->tchat_id,
+            'reply_parameters' => array('message_id' => (int)$replyId)
+        );
+        self::deliverAttachments($descriptors, (array)$mail->files, (int)$mail->id, (int)$conversation->id,
+            $options, $fileOptions, $target,
+            static function ($path, $data) {
+                return TelegramLiveHelperChatOperator::sendTelegramRequest('sendDocument', $data, $path, 'document')->isOk();
+            },
+            static function ($name, $reason, $fileId) use ($conversation, $target) {
+                self::log('Mail attachment #' . $fileId . ' not forwarded: ' . $reason, $conversation->id);
+                $data = $target;
+                $data['text'] = '⚠️ Вложение «' . $name . '» не отправлено: ' . $reason . '. Откройте письмо в Live Helper Chat.';
+                TelegramLiveHelperChatOperator::sendTelegramRequest('sendMessage', $data);
+            });
+    }
+
+    // The descriptor list excludes embedded signature images. Resolve only files
+    // belonging to this message and conversation, never a descriptor download URL.
+    public static function deliverAttachments(array $descriptors, array $files, $mailId, $conversationId,
+        array $options, array $fileOptions, array $target, callable $send, callable $notice)
+    {
+        $byId = array();
+        foreach ($files as $file) {
+            if (is_object($file) && (int)$file->message_id === $mailId && (int)$file->conversation_id === $conversationId) {
+                $byId[(int)$file->id] = $file;
+            }
+        }
+        $seen = array();
+        foreach ($descriptors as $descriptor) {
+            $id = (int)($descriptor['id'] ?? 0);
+            if (isset($seen[$id])) {
+                continue;
+            }
+            $seen[$id] = true;
+            $file = $byId[$id] ?? null;
+            $name = self::attachmentFilename($file->name ?? $descriptor['name'] ?? '', $file->extension ?? '');
+            $reason = 'файл недоступен';
+            $dir = null;
+            $upload = null;
+            try {
+                if ($file !== null) {
+                    $path = realpath((string)$file->file_path_server);
+                    $root = realpath('var/storagemail');
+                    if (!empty($descriptor['restricted_file'])) {
+                        $reason = 'ограничение скачивания LHC';
+                    } elseif ($path !== false && $root !== false && str_starts_with($path, $root . DIRECTORY_SEPARATOR)
+                        && is_file($path) && is_readable($path)) {
+                        $reason = self::attachmentRestriction($file, $path, $options, $fileOptions);
+                        if ($reason === '') {
+                            $reason = 'не удалось подготовить файл';
+                            $dir = sys_get_temp_dir() . '/lhc_mail_tg_' . bin2hex(random_bytes(16));
+                            if (mkdir($dir, 0700)) {
+                                $upload = $dir . DIRECTORY_SEPARATOR . $name;
+                                if (copy($path, $upload)) {
+                                    $reason = 'Telegram не подтвердил отправку';
+                                    if ($send($upload, $target)) {
+                                        $reason = '';
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (\Throwable $e) {
+                // Do not log exceptions that might contain credentials or file paths.
+                $reason = 'ошибка обработки или отправки файла';
+            } finally {
+                if ($upload !== null) {
+                    @unlink($upload);
+                }
+                if ($dir !== null) {
+                    @rmdir($dir);
+                }
+            }
+            if ($reason !== '') {
+                try {
+                    $notice($name, $reason, $id);
+                } catch (\Throwable $e) {
+                    // A failed warning must not prevent processing later attachments.
+                }
+            }
+        }
+    }
+
+    public static function attachmentFilename($name, $extension)
+    {
+        $name = trim(preg_replace('/[\x00-\x1f\x7f\/\\\\]/u', '_', (string)$name) ?? '', ". ");
+        $extension = preg_replace('/[^a-z0-9]/i', '', (string)$extension);
+        if ($name === '') {
+            $name = 'attachment';
+        }
+        if ($extension !== '' && !str_ends_with(strtolower($name), '.' . strtolower($extension))) {
+            $name .= '.' . $extension;
+        }
+        // Leave room for multibyte names on Linux and preserve the extension.
+        if (strlen($name) > 200) {
+            $suffix = $extension !== '' ? '.' . $extension : '';
+            $name = mb_strcut($name, 0, 200 - strlen($suffix), 'UTF-8') . $suffix;
+        }
+        return $name;
+    }
+
+    public static function attachmentRestriction($file, $path, array $options, array $fileOptions)
+    {
+        $extension = strtolower((string)$file->extension);
+        // A shared Telegram group cannot assert any individual operator's restricted
+        // download permission. Only publicly allowed types may leave LHC.
+        if (($options['file_download_mode'] ?? 0) == 1
+            && (isset($options['allowed_extensions_public']) || isset($options['allowed_extensions_restricted']))
+            && !in_array($extension, explode('|', strtolower((string)($options['allowed_extensions_public'] ?? ''))), true)) {
+            return 'ограничение скачивания LHC';
+        }
+        $size = filesize($path);
+        if ($size === false || $size === 0) {
+            return 'файл недоступен';
+        }
+        if ($size > self::ATTACHMENT_LIMIT) {
+            return 'размер превышает 50 МБ';
+        }
+        if (($options['check_suspicious_pdf'] ?? 0) == 1 && $extension === 'pdf'
+            && !\LiveHelperChat\mailConv\helpers\ValidationHelper::isValidPDF($path)) {
+            return 'подозрительное содержимое PDF';
+        }
+        if (($fileOptions['mail_img_download_policy'] ?? 0) == 1
+            && in_array($extension, \erLhcoreClassMailconvParser::IMAGE_EXTENSIONS, true)
+            && !in_array($extension, explode('|', (string)($fileOptions['mail_img_verify_skip'] ?? '')), true)) {
+            $dimensions = @getimagesize($path);
+            if ($dimensions === false) {
+                return 'изображение не проверено LHC';
+            }
+            $minimum = (int)($fileOptions['mail_img_verify_min_dim'] ?? 100);
+            if ($dimensions[0] > $minimum || $dimensions[1] > $minimum) {
+                $verification = $file->meta_msg_array['verified'] ?? array();
+                if (empty($verification['success']) || !empty($verification['sensitive'])) {
+                    return 'изображение не разрешено к скачиванию LHC';
+                }
+            }
+        }
+        return '';
     }
 
     public static function createTopic($bot, $tChat, $conversation, $mail)
@@ -188,8 +361,8 @@ class TelegramMailTopics
         return implode("\n\n", $lines);
     }
 
-    // LHC exposes attachment descriptors as arrays. Keep file access in the back office,
-    // where the logged-in operator's download restrictions are enforced.
+    // LHC exposes attachment descriptors as arrays. The list and authenticated
+    // conversation link remain useful for files that cannot be sent to Telegram.
     public static function formatAttachments(array $files)
     {
         if (!$files) {

@@ -177,6 +177,17 @@ class SmartiFeedback
         return !self::media($msg) && (bool)preg_match('/^(?:(?:спасибо(?:\s+большое)?|большое\s+спасибо|благодарю|ок(?:ей)?|ok|понятно|хорошо|ясно|вс[её]\s+(?:понятно|работает)|помогло|получилось|до\s+свидания|thank\s*you|thanks)[\s,.!👍🙏🙂😊]*)+$/iu', trim($msg['msg']));
     }
 
+    // A customer waiting for staff to be available still has an open request,
+    // even when the message begins with thanks or says the explanation was clear.
+    private static function waitingForWork(array $batch): bool
+    {
+        $text = self::normalize(implode("\n", array_column($batch, 'msg')));
+        $wait = '(?:жду|жд[её]м|ожидаю|ожидаем|буду\s+ждать|будем\s+ждать|дождусь|дожд[её]мся|подожду|подожд[её]м)';
+        $work = '(?:рабоч(?:ее|его|ему|ие|их)\s+(?:врем(?:я|ени)|час(?:ы|ов)|д(?:ень|ня|ней))|начала\s+работы|открытия\s+(?:отдела|магазина)|понедельника|утра|ответа\s+(?:оператора|специалиста|менеджера))';
+        return (bool)preg_match('~(*UCP)\b' . $wait . '\b.{0,80}\b' . $work . '\b~iu', $text)
+            || (bool)preg_match('~(*UCP)\b(?:в\s+рабочее\s+время|в\s+понедельник|завтра)\s+(?:оформлю|оплачу|напишу|обращусь|активирую|продлю)\b~iu', $text);
+    }
+
     private static function media(array $msg): bool
     {
         $content = self::meta($msg)['content'] ?? [];
@@ -320,7 +331,7 @@ class SmartiFeedback
         // Truncation would silently lose earlier feedback or an unresolved question.
         // Oversized/media batches are therefore returned to the ordinary workflow.
         $text = implode("\n\n", array_column($batch, 'msg'));
-        if (count($batch) > 8 || mb_strlen($text) > 8000 || array_filter($batch, [self::class, 'media'])) {
+        if (count($batch) > 8 || mb_strlen($text) > 8000 || array_filter($batch, [self::class, 'media']) || self::waitingForWork($batch)) {
             return self::resume($chat, $vars);
         }
         $state['phase'] = 'classifying';
@@ -366,6 +377,9 @@ class SmartiFeedback
             $state['phase'] = 'waiting';
             unset($vars['sd_feedback_input'], $vars['sd_feedback_result']);
             return 'stale';
+        }
+        if (self::waitingForWork($batch)) {
+            return self::resume($chat, $vars);
         }
         $valid = is_array($result) && isset($result['request_id'], $result['kind'], $result['sentiment'], $result['needs_help'])
             && is_int($result['request_id']) && $result['request_id'] === $state['request_id']

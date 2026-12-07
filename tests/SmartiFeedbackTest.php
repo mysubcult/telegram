@@ -144,6 +144,15 @@ try {
     feedbackEvent($chat, 0, 'ordinaryAi');
     checkFeedback(feedbackRun($chat, 'claim_invite') === 'continue', 'Other queued workflow blocks invitation');
 
+    foreach ([5 => 'resume_bot', 1 => 'resume_human'] as $status => $route) {
+        $chat = feedbackFixture($status);
+        feedbackInvite($chat);
+        $waiting = feedbackMessage($chat, 0, 'Всё понятно. Я просто жду рабочее время чтобы оформить подписку.');
+        checkFeedback(feedbackRun($chat, 'claim') === $route, 'Waiting for business hours must resume ordinary routing');
+        checkFeedback(!isset(feedbackMeta($waiting)['content']['smarti_feedback']), 'A pending purchase is not a review');
+        checkFeedback(feedbackRun($chat, 'close') === 'continue', 'Feedback guard must not close a continuing request');
+    }
+
     $chat = feedbackFixture(5, 200000);
     feedbackInvite($chat);
     $state = feedbackVars($chat)['sd_feedback'];

@@ -86,6 +86,13 @@ try {
         $reset(array_merge($serialState, [$key=>$value]));
         checkVisitorOrder(!$branch($paid), 'Unexpected serial reuse for '.$key);
     }
+    $support = ['sd_order_return'=>'support', 'sd_activation_task'=>'', 'ai_function_name'=>'call_operator',
+        'ai_action_args'=>['summary'=>'Восстановить данные аккаунта.']];
+    $reset($support);
+    checkVisitorOrder((int)$branch($paid) === (int)$helper->id, 'Support may reuse an explicit unique serial without a paid-activation tool argument');
+    checkVisitorOrder($chat->smarti_visitor_order === $number && $chat->smarti_visitor_purchase_kind === 'serial', 'Support uses the exact unverified serial');
+    $reset(array_merge($support, ['pd_consent'=>'']));
+    checkVisitorOrder(!$branch($paid), 'Support reuse requires consent');
     $reset($serialState);
     erLhcoreClassGenericBotActionCommand::process($chat,$actions['rememberActivation'],$intake,$params);
     checkVisitorOrder((int)$branch($paid) === (int)$helper->id, 'Unique earlier serial reaches native helper');
@@ -109,6 +116,8 @@ try {
     $reset($serialState);
     $other = $msg(0, 'Серийный номер: 222222222222');
     checkVisitorOrder(!$branch($other), 'Conflicting serials require clarification');
+    $reset($support);
+    checkVisitorOrder(!$branch($other), 'Support never guesses between different visitor serials');
     $reset();
     $order = 'SD-20261125-A9C1E0';
     $msg(0, "Заказ $order", $chat->id + 10);

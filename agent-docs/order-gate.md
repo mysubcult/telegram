@@ -12,7 +12,7 @@ collectors per marketplace. This replaces the 2026-11-14 source-menu flow.
 | 2082, 2185, 2184 | Existing activation/free-test routing, paid-purchase guard and queue |
 | 2035 → 2194 → 2183 | While consented purchase intake is pending, a visitor message containing only 12 digits is stored directly and resumes the saved route |
 | 2176 | One prompt accepting order number, serial or purchase screenshot; Return on the same message |
-| 2176 → 2195 → 2183 | Reuse a single SmartDiag order number or an unambiguous serial already supplied by the visitor for paid activation in the same chat, as unverified evidence |
+| 2176 → 2195 → 2183 | Reuse a single SmartDiag order number or an unambiguous serial already supplied by the visitor for paid activation or an ordinary support handoff in the same chat, as unverified evidence |
 | 2068 → 2183 | Dispatch `submit_purchase_details` before normal AI action/summary reset |
 | 2183 | Native consent/state/type/reference/file guards, save attributes, restore original handoff |
 | 2031 → 2189 | AI clarification while pending, with Return on that latest message |
@@ -38,10 +38,10 @@ the saved route or summary. The Return button still cancels through 2174. The co
 save the operator-facing purchase attributes without queuing client-side panel refreshes in
 `operation_admin`, which can fill up when operators use Telegram.
 
-Once consent is recorded and paid activation intake is pending, the `smarti_visitor_order` condition in
+Once consent is recorded and paid activation or `call_operator` support intake is pending, the `smarti_visitor_order` condition in
 `providers/SmartiPurchaseReference.php` searches the visitor’s own messages in this chat up to and including
 the triggering message. This includes messages sent before consent. One explicitly supplied SmartDiag order
-number takes precedence. Otherwise a 12-digit serial can be reused only when it was supplied explicitly by the visitor (alone, with a serial label, or with an unambiguous shell label) and matches the current paid-activation tool call. Quotes, forwarded serials and numbers embedded in links are not evidence. Conflicting serials or order references leave the normal intake prompt in place.
+number takes precedence. Otherwise a 12-digit serial can be reused only when it was supplied explicitly by the visitor (alone, with a serial label, or with an unambiguous shell label). In paid activation it must also match the current tool call. Support has no serial argument, so an explicit unique visitor number is sufficient as unverified evidence. Quotes, forwarded serials and numbers embedded in links are not evidence. Conflicting serials or order references leave the normal intake prompt in place.
 Native conditions see the current turn. The provider supplies the missing lookup by message author.
 Trigger 2195 passes the request-local kind, reference and details to 2183, which records the evidence as unverified and resumes the saved route. No additional confirmation of payment or ownership is implied.
 

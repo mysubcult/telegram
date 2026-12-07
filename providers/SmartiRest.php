@@ -45,6 +45,23 @@ final class SmartiRest
         // Resque saves the action but drops the surrounding trigger object.
         $trace->source ??= $action['attr_options']['smarti_source_trigger'] ?? null;
         $trace->outputs = $action['rest_api_method_output'] ?? [];
+
+        $limit = match ($event['method_settings']['id'] ?? '') {
+            'temp1707815934109' => 40, 'followupMethod1' => 20, default => 0,
+        };
+        $chat = $event['params_customer']['chat'] ?? null;
+        if ($limit > 0 && is_object($chat) && isset($event['params_request']['body'], $event['ch'])) {
+            try {
+                $cutoff = max((int)$chat->last_msg_id, (int)($event['params_customer']['msg']->id ?? 0));
+                $context = SmartiMediaContext::augment($event['params_request']['body'], $chat, $cutoff, $limit);
+                if ($context !== null && curl_setopt($event['ch'], CURLOPT_POSTFIELDS, $context['body'])) {
+                    $trace->media_context = ['captions' => $context['captions'], 'images' => $context['images']];
+                }
+            } catch (\Throwable $e) {
+                // Keep the original request usable if local file lookup fails.
+                $trace->media_context = ['error' => true];
+            }
+        }
     }
 
     public static function afterRequest($event)
@@ -94,6 +111,7 @@ final class SmartiRest
             'elapsed_ms' => (int)round((hrtime(true) - $trace->start) / 1e6),
             'http' => $code,
             'result' => $result,
+            ...(isset($trace->media_context) ? ['media_context' => $trace->media_context] : []),
         ]));
     }
 }

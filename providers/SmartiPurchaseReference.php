@@ -16,10 +16,13 @@ class SmartiPurchaseReference
         $state = $chat->chat_variables_array;
         $reference = '';
         $kind = '';
+        $paidActivation = ($state['sd_order_return'] ?? '') === 'activation'
+            && (($state['sd_activation_task'] ?? '') ?: ($state['ai_action_args']['task'] ?? '')) === 'activation_after_payment';
+        $support = ($state['sd_order_return'] ?? '') === 'support'
+            && ($state['ai_function_name'] ?? '') === 'call_operator';
         if ((int)$chat->gbot_id === 121 && (int)$chat->status === \erLhcoreClassModelChat::STATUS_BOT_CHAT
             && (string)($state['pd_consent'] ?? '') === '1' && (string)($state['sd_order_pending'] ?? '') === '1'
-            && ($state['sd_order_return'] ?? '') === 'activation'
-            && (($state['sd_activation_task'] ?? '') ?: ($state['ai_action_args']['task'] ?? '')) === 'activation_after_payment') {
+            && ($paidActivation || $support)) {
             $cutoff = (int)$chat->last_msg_id;
             if ((int)($params['msg']->chat_id ?? 0) === (int)$chat->id && (int)($params['msg']->id ?? 0) > 0) {
                 $cutoff = (int)$params['msg']->id;
@@ -33,7 +36,7 @@ class SmartiPurchaseReference
             if ($reference !== '') {
                 $kind = 'order';
             } else {
-                $reference = self::uniqueSerial($messages, (string)($state['ai_action_args']['serial_number'] ?? ''));
+                $reference = self::uniqueSerial($messages, $paidActivation ? (string)($state['ai_action_args']['serial_number'] ?? '') : null);
                 if ($reference !== '') {
                     $kind = 'serial';
                 }
@@ -54,7 +57,7 @@ class SmartiPurchaseReference
         $pattern = 'SD-[0-9]{8}-[A-F0-9]{6}';
         foreach ($messages as $message) {
             // A native LHC quote contains someone else's words.
-            if (stripos($message, '[quote') !== false) {
+            if (stripos($message, '[quote') !== false || str_contains($message, '↪️ Пересланное сообщение')) {
                 continue;
             }
             if (preg_match_all('~(?<![\pL\pN_-])(' . $pattern . ')(?![\pL\pN_-])~iu', $message, $matches)) {
@@ -73,14 +76,15 @@ class SmartiPurchaseReference
         return $given ? $reference : '';
     }
 
-    // Reuse only a serial that the visitor actually supplied and that matches the
-    // current paid-activation tool call. Any other possible device/order reference
-    // leaves the normal purchase prompt in place rather than guessing.
-    private static function uniqueSerial(array $messages, string $expected): string
+    // Paid activation requires a match with the current tool call. Ordinary
+    // support has no serial argument, so accept only one explicitly supplied
+    // visitor number, with the same conservative conflict checks.
+    private static function uniqueSerial(array $messages, ?string $expected): string
     {
-        if (!preg_match('/\A[0-9]{12}\z/', $expected)) {
+        if ($expected !== null && !preg_match('/\A[0-9]{12}\z/', $expected)) {
             return '';
         }
+        $candidate = $expected;
         $given = false;
         foreach ($messages as $message) {
             if (stripos($message, '[quote') !== false || str_contains($message, '↪️ Пересланное сообщение')) {
@@ -92,18 +96,19 @@ class SmartiPurchaseReference
             $message = preg_replace('~https?://\S+~iu', '', $message);
             if (preg_match_all('~(?<![\pL\pN_-])([0-9]{12})(?![\pL\pN_-])~u', $message, $matches)) {
                 foreach ($matches[1] as $match) {
-                    if ($match !== $expected) {
+                    if ($candidate !== null && $match !== $candidate) {
                         return '';
                     }
+                    $candidate = $match;
                 }
                 $label = '(?:серийн(?:ый|ого)\s+номер|серийник|номер\s+(?:прибора|адаптера)|s/?n|serial(?:\s+number)?)';
-                if (preg_match('~\A\s*' . $expected . '\s*\z~u', $message)
-                    || preg_match('~(?<![\pL\pN])' . $label . '\s*[:№#=\-]?\s*' . $expected . '(?![\pL\pN_-])~iu', $message)
-                    || preg_match('~\A\s*(?:Diagzone|CanDiag|X-DIAG|X-PRO\s*5|ProDiag|ADS)\s*[,;:]\s*' . $expected . '\s*\z~iu', $message)) {
+                if (preg_match('~\A\s*' . $candidate . '\s*\z~u', $message)
+                    || preg_match('~(?<![\pL\pN])' . $label . '\s*[:№#=\-]?\s*' . $candidate . '(?![\pL\pN_-])~iu', $message)
+                    || preg_match('~\A\s*(?:Diagzone|CanDiag|X-DIAG|X-PRO\s*5|ProDiag|ADS)\s*[,;:]\s*' . $candidate . '\s*\z~iu', $message)) {
                     $given = true;
                 }
             }
         }
-        return $given ? $expected : '';
+        return $given ? (string)$candidate : '';
     }
 }

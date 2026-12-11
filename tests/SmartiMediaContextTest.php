@@ -2,13 +2,14 @@
 declare(strict_types=1);
 
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
-chdir(dirname(__DIR__, 3));
+chdir(getenv('LHC_TEST_ROOT') ?: dirname(__DIR__, 3));
 require 'lib/vendor/autoload.php';
 require 'ezcomponents/Base/src/base.php';
 spl_autoload_register(['ezcBase', 'autoload'], true, false);
 erLhcoreClassSystem::init();
 ezcBaseInit::setCallback('ezcInitDatabaseInstance', 'erLhcoreClassLazyDatabaseConfiguration');
 require_once __DIR__ . '/../providers/SmartiMediaContext.php';
+require_once __DIR__ . '/../providers/SmartiVideoSampler.php';
 require_once __DIR__ . '/../providers/SmartiRest.php';
 
 use LiveHelperChatExtension\lhctelegram\providers\SmartiMediaContext;

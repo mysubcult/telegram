@@ -52,18 +52,10 @@ final class SmartiRest
         $chat = $event['params_customer']['chat'] ?? null;
         if ($limit > 0 && is_object($chat) && isset($event['params_request']['body'], $event['ch'])) {
             try {
-                $raw = $event['params_request']['body'];
-                $stripped = SmartiMediaContext::stripNativeVideos($raw, $chat);
-                if ($stripped !== null) {
-                    // Set this fallback first: a lookup/decoder error must not send the original video.
-                    if (!curl_setopt($event['ch'], CURLOPT_POSTFIELDS, $stripped)) return;
-                    $raw = $stripped;
-                }
                 $cutoff = max((int)$chat->last_msg_id, (int)($event['params_customer']['msg']->id ?? 0));
-                $context = SmartiMediaContext::augment($raw, $chat, $cutoff, $limit);
+                $context = SmartiMediaContext::augment($event['params_request']['body'], $chat, $cutoff, $limit);
                 if ($context !== null && curl_setopt($event['ch'], CURLOPT_POSTFIELDS, $context['body'])) {
-                    $trace->media_context = ['captions' => $context['captions'], 'images' => $context['images'],
-                        'video_sheets' => $context['video_sheets'], 'video_fallbacks' => $context['video_fallbacks']];
+                    $trace->media_context = ['captions' => $context['captions'], 'images' => $context['images']];
                 }
             } catch (\Throwable $e) {
                 // Keep the original request usable if local file lookup fails.

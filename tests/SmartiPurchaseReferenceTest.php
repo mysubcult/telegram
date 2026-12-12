@@ -76,7 +76,7 @@ try {
     checkVisitorOrder(!$branch($forward), 'Do not reuse forwarded serial');
     $link = $msg(0, "https://example.test/$number");
     checkVisitorOrder(!$branch($link), 'Do not reuse serial embedded in URL');
-    $serialText = $msg(0, "Серийный номер: $number");
+    $serialText = $msg(0, "Diagzone $number");
     $paid = $msg(0, 'Оплатил подписку');
     $params = ['chat'=>$chat,'msg'=>$paid];
     checkVisitorOrder(!$branch($serialQuote), 'Later serial stays outside the turn');
@@ -125,7 +125,7 @@ try {
     $msg(1, "Заказ $order");
     $quoted = $msg(0, "[quote=123]Заказ {$order}[/quote]Подскажите");
     checkVisitorOrder(!$branch($quoted), 'No references from a quote, bot, operator or other chat');
-    $msg(0, "Заказ #$order Активация подписки");
+    $msg(0, "оплатил подписку Заказ #$order, как я понял необходима активация");
     $msg(0, 'Подписку оплатил');
     $serial = $msg(0, 'X-PRO5, 123456789012');
     $ambiguous = $msg(0, 'Заказ SD-20261125-ABCDEF');

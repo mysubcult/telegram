@@ -69,7 +69,8 @@ class SmartiPurchaseReference
                 }
             }
             // Recognize an actual supplied order number, not an incidental reference in a URL or prose.
-            if (preg_match('~^\s*(?:(?:мой\s+)?заказ\s*|номер\s+заказа\s*)?[:#№\s]*' . $pattern . '(?=\s|[.,;!?]|$)~iu', $message)) {
+            $paymentPrefix = '(?:(?:я\s+)?(?:оплатил[аи]?|оплачено|подписку\s+оплатил[аи]?)(?:\s+подписку)?[\s,.:;]+)?';
+            if (preg_match('~^\s*' . $paymentPrefix . '(?:(?:мой\s+)?заказ\s*|номер\s+заказа\s*)?[:#№\s]*' . $pattern . '(?=\s|[.,;!?]|$)~iu', $message)) {
                 $given = true;
             }
         }
@@ -104,7 +105,7 @@ class SmartiPurchaseReference
                 $label = '(?:серийн(?:ый|ого)\s+номер|серийник|номер\s+(?:прибора|адаптера)|s/?n|serial(?:\s+number)?)';
                 if (preg_match('~\A\s*' . $candidate . '\s*\z~u', $message)
                     || preg_match('~(?<![\pL\pN])' . $label . '\s*[:№#=\-]?\s*' . $candidate . '(?![\pL\pN_-])~iu', $message)
-                    || preg_match('~\A\s*(?:Diagzone|CanDiag|X-DIAG|X-PRO\s*5|ProDiag|ADS)\s*[,;:]\s*' . $candidate . '\s*\z~iu', $message)) {
+                    || preg_match('~\A\s*(?:Diagzone|CanDiag|X-DIAG|X-PRO\s*5|ProDiag|ADS)(?:\s*[,;:]\s*|\s+)' . $candidate . '\s*\z~iu', $message)) {
                     $given = true;
                 }
             }

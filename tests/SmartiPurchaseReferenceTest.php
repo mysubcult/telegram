@@ -7,13 +7,14 @@ if (PHP_SAPI !== 'cli') {
 }
 
 // Run from lhc_web. The fixture and the native purchase actions all roll back.
-chdir(dirname(__DIR__, 3));
+chdir(getenv('LHC_TEST_ROOT') ?: dirname(__DIR__, 3));
+require_once __DIR__.'/../providers/SmartiPurchaseReference.php';
 require 'lib/vendor/autoload.php';
 require 'ezcomponents/Base/src/base.php';
 spl_autoload_register(['ezcBase', 'autoload'], true, false);
 erLhcoreClassSystem::init();
 ezcBaseInit::setCallback('ezcInitDatabaseInstance', 'erLhcoreClassLazyDatabaseConfiguration');
-require_once 'extension/lhctelegram/bootstrap/bootstrap.php';
+require_once __DIR__.'/../bootstrap/bootstrap.php';
 (new erLhcoreClassExtensionLhctelegram())->run();
 
 function checkVisitorOrder($pass, string $message): void
@@ -125,6 +126,9 @@ try {
     $msg(1, "Заказ $order");
     $quoted = $msg(0, "[quote=123]Заказ {$order}[/quote]Подскажите");
     checkVisitorOrder(!$branch($quoted), 'No references from a quote, bot, operator or other chat');
+    checkVisitorOrder(!$branch($msg(0, "Подписка не оплачена заказ $order")), 'Negative payment mention must not trigger reuse');
+    $paidOrder = $msg(0, "Подписка оплачена заказ $order");
+    checkVisitorOrder((int)$branch($paidOrder) === (int)$helper->id && $chat->smarti_visitor_order === $order, 'Supplied order lost after payment statement');
     $msg(0, "оплатил подписку Заказ #$order, как я понял необходима активация");
     $msg(0, 'Подписку оплатил');
     $serial = $msg(0, 'X-PRO5, 123456789012');

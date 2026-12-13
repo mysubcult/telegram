@@ -225,7 +225,7 @@ $shortHtml = $splitMethod->invoke($extension, [
 expectTelegramContract(count($shortHtml) === 1 && $shortHtml[0]['text'] === '<i>short valid HTML</i>', 'short valid HTML must keep its markup');
 
 
-$ezcBase = __DIR__ . '/../../../ezcomponents/Base/src/base.php';
+$ezcBase = (getenv('LHC_TEST_ROOT') ?: dirname(__DIR__, 3)) . '/ezcomponents/Base/src/base.php';
 if (is_file($ezcBase)) {
     require_once $ezcBase;
     spl_autoload_register(array('ezcBase','autoload'), true, false);
@@ -235,7 +235,7 @@ if (is_file($ezcBase)) {
     }
 }
 
-$vendorAutoload = __DIR__ . '/../../../lib/vendor/autoload.php';
+$vendorAutoload = (getenv('LHC_TEST_ROOT') ?: dirname(__DIR__, 3)) . '/lib/vendor/autoload.php';
 if (is_file($vendorAutoload)) {
     require_once $vendorAutoload;
     $entity = new \Longman\TelegramBot\Entities\Message([
@@ -357,6 +357,11 @@ $mockChatNick = (object)['nick' => 'Ivan <&>'];
 expectTelegramContract($op::getTopicSenderPrefix($mockVisitorMsg, $mockChatNick) === '👤 [Ivan &lt;&amp;&gt;]:', 'visitor nick must be escaped in the topic prefix');
 expectTelegramContract($op::formatTopicLine($mockBotMsg, $mockChatNick, 'ok') === '🤖 [Bot &lt;1&gt;]: <i>ok</i>', 'bot answer line keeps the italic format');
 expectTelegramContract($op::formatTopicLine($mockVisitorMsg, $mockChatNick, 'hi') === '👤 [Ivan &lt;&amp;&gt;]: hi', 'visitor line has the nick prefix');
+$notice = (object)['name_support' => 'Bot', 'user_id' => -2, 'msg' => "⚠️ **MAX не подтвердил доставку сообщения.**\nОшибка DNS.",
+    'meta_msg_array' => ['content' => ['attr_options' => ['ignore_rest_api' => true]]]];
+expectTelegramContract($op::getTopicSenderPrefix($notice, $mockChatNick) === '📭 [Доставка LHC]:', 'Transport warning labelled as assistant reply');
+$notice->meta_msg_array = [];
+expectTelegramContract($op::getTopicSenderPrefix($notice, $mockChatNick) === '🤖 [Bot]:', 'Text alone cannot identify a transport warning');
 $opCode = file_get_contents(__DIR__ . '/../providers/TelegramLiveHelperChatOperator.php');
 expectTelegramContract(substr_count($opCode, 'self::forwardMessageToTopic(') === 1, 'visitor and callback events share ordered delivery');
 expectTelegramContract(strpos($opCode, 'exclude_bot_chats') === false, 'no reference to the non-existent exclude_bot_chats option');

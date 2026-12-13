@@ -55,6 +55,23 @@ checkHandoff(!str_contains(handoffNotification('call_operator', '', '', ['ai_act
 $arguments['serial_number'] = '123456789012x';
 checkHandoff(!str_contains(handoffNotification('handoff_serial_operator', '', '', ['ai_action_args' => $arguments]), '123456789012'), 'Malformed serial exposed');
 
+$test = ['task' => 'test_access', 'summary' => 'Клиент просит логин и пароль для теста в Diagzone. synthetic-secret.'];
+foreach (['', 'Diagzone', 'X-DIAG', 'ProDiag', 'X-PRO5', 'ADS'] as $name) {
+    $text = handoffNotification('handoff_serial_operator', '', '', ['ai_action_args' => $test + ['software' => $name]]);
+    checkHandoff(str_contains($text, $name ?: 'Diagzone') && str_contains($text, 'EOBD'), 'Missing test software');
+    checkHandoff(!preg_match('/synthetic|логин|пароль/u', $text), 'Sensitive sentence restored');
+}
+$test['summary'] = 'Логин: synthetic-secret. Для теста в Diagzone.';
+foreach (['', 'Diagzone synthetic', 'ProDiag<script>', ['ADS'], null] as $invalid) {
+    $text = handoffNotification('handoff_serial_operator', '', '', ['ai_action_args' => $test + ['software' => $invalid]]);
+    checkHandoff(!preg_match('/synthetic|Diagzone|ProDiag|ADS/', $text), 'Untrusted software or credential echoed');
+}
+$test['software'] = 'ProDiag';
+checkHandoff(!str_contains(handoffNotification('call_operator', '', '', ['ai_action_args' => $test]), 'ProDiag'), 'Wrong handoff type');
+checkHandoff(!str_contains(handoffNotification('handoff_serial_operator', '', '', ['ai_action_args' => $test, 'sd_activation_task' => 'activation_after_payment']), 'ProDiag'), 'Wrong task');
+$test['summary'] = 'Для теста используется ProDiag.';
+checkHandoff(substr_count(handoffNotification('handoff_serial_operator', '', '', ['ai_action_args' => $test]), 'ProDiag') === 1, 'Duplicate software');
+
 $manual = handoffNotification('handoff_serial_operator', $summary, 'test_access', ['sd_activation_task' => 'activation_after_payment']);
 checkHandoff(strpos($manual, 'тестовый доступ') === false, 'Button task did not take precedence');
 $text = handoffNotification('handoff_serial_operator', 'Вы запросили тестовый доступ. Логин и пароль: synthetic.', 'test_access');

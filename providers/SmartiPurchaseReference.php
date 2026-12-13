@@ -69,7 +69,7 @@ class SmartiPurchaseReference
                 }
             }
             // Recognize an actual supplied order number, not an incidental reference in a URL or prose.
-            $paymentPrefix = '(?:(?:я\s+)?(?:оплатил[аи]?|оплачено|подписку\s+оплатил[аи]?)(?:\s+подписку)?[\s,.:;]+)?';
+            $paymentPrefix = '(?:(?:я\s+)?(?:оплатил[аи]?|оплачено|подписка\s+оплачена|подписку\s+оплатил[аи]?)(?:\s+подписку)?[\s,.:;]+)?';
             if (preg_match('~^\s*' . $paymentPrefix . '(?:(?:мой\s+)?заказ\s*|номер\s+заказа\s*)?[:#№\s]*' . $pattern . '(?=\s|[.,;!?]|$)~iu', $message)) {
                 $given = true;
             }

@@ -46,6 +46,20 @@ class SmartiHandoff
             $task = ($vars['sd_activation_task'] ?? '') ?: ($args['task'] ?? '');
             $testAccess = $vars['ai_function_name'] === 'handoff_serial_operator' && $task === 'test_access';
             $summary = self::cleanSummary($args['summary'] ?? '', $testAccess);
+            if ($testAccess) {
+                // A credential label can remove the whole first sentence. Never
+                // copy its contents back into a visitor-visible notification.
+                $software = $args['software'] ?? '';
+                $allowed = ['Diagzone', 'X-DIAG', 'ProDiag', 'X-PRO5', 'ADS'];
+                if ($software === '' && is_string($args['summary'] ?? null)
+                    && preg_match('/\AКлиент просит логин и пароль для теста в (Diagzone|X-DIAG|ProDiag|X-PRO5|ADS)\.(?:\s|$)/u', $args['summary'], $match)) {
+                    $software = $match[1]; // Legacy call without the structured field.
+                }
+                if (in_array($software, $allowed, true)
+                    && !preg_match('/\b' . preg_quote($software, '/') . '\b/iu', $summary)) {
+                    $summary = trim($summary . ' Программа для теста — ' . $software . '.');
+                }
+            }
             $serial = $args['serial_number'] ?? '';
             if ($vars['ai_function_name'] === 'handoff_serial_operator' && is_string($serial)
                 && preg_match('/^[0-9]{12}$/D', $serial) && !str_contains($summary, $serial)

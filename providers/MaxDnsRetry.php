@@ -1,0 +1,56 @@
+<?php
+
+namespace LiveHelperChatExtension\lhctelegram\providers;
+
+/** One native retry for a MAX text message that could not reach DNS resolution. */
+final class MaxDnsRetry
+{
+    private const TRACE = '_max_dns_retry';
+
+    public static function beforeRequest($event)
+    {
+        $method = $event['method'];
+        if ((int)$event['restapi']->id === 85 && ($method['id'] ?? '') === 'temp1767254647970'
+            && ($method['method'] ?? '') === 'POST' && empty($method['split_into_parts'])
+            && empty($method['polling_n_times']) && !isset($method[self::TRACE])) {
+            $event['method'][self::TRACE] = (object)['attempts' => 0, 'customer' => null];
+        }
+    }
+
+    public static function sending($event)
+    {
+        $trace = $event['method_settings'][self::TRACE] ?? null;
+        if ($trace === null || ++$trace->attempts !== 1) {
+            return;
+        }
+        $url = parse_url($event['url']);
+        if (($url['scheme'] ?? '') !== 'https' || ($url['host'] ?? '') !== 'platform-api2.max.ru'
+            || ($url['path'] ?? '') !== '/messages') {
+            return;
+        }
+        $payload = json_decode((string)($event['params_request']['body'] ?? ''), true);
+        if (is_string($payload['text'] ?? null) && $payload['text'] !== '') {
+            $trace->customer = $event['params_customer'];
+        }
+    }
+
+    public static function afterRequest($event)
+    {
+        $trace = $event['method'][self::TRACE] ?? null;
+        $response =& $event['response'];
+        // A generic timeout, even with HTTP 0, may follow a successful delivery.
+        if ($trace === null || $trace->attempts !== 1 || $trace->customer === null
+            || (int)$event['restapi']->id !== 85 || (int)($response['http_code'] ?? -1) !== 0
+            || (string)($response['content_raw'] ?? '') !== ''
+            || !preg_match('/\AResolving timed out after [0-9]+ milliseconds\z/', (string)($response['http_error'] ?? ''))) {
+            return;
+        }
+        $customer = $trace->customer;
+        $trace->customer = null;
+        // The native handler uses the final response for both message ID and warning.
+        $response = \erLhcoreClassGenericBotActionRestapi::makeRequest(
+            $event['restapi']->configuration_array['host'], $event['method'], $customer
+        );
+        syslog(LOG_INFO, 'max-rest-dns-retry http=' . (int)($response['http_code'] ?? 0));
+    }
+}

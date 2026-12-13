@@ -88,3 +88,8 @@ Clear LHC cache and restart `lhc-resque` after configuration changes.
 The former custom `SmartiOrder.php` collector stays removed. Hint drafts,
 Telegram transport, public-summary sanitization and answered-only mail auto-close
 serve separate capabilities and must not be removed as unused collection code.
+
+A message starting with «Подписка оплачена заказ …» qualifies for the same unverified
+order lookup as «Оплатил подписку …». For `test_access`, the handoff can use the separate
+`software` enum to retain the selected program even when the sensitive sentence is dropped.
+No free text from that field is rendered.

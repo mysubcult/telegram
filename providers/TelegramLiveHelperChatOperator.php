@@ -1360,6 +1360,11 @@ class TelegramLiveHelperChatOperator {
     // Who wrote a chat message, as the topic shows it: «🤖 [bot name]:» or «👤 [visitor nick]:»
     public static function getTopicSenderPrefix($msg, $chat)
     {
+        if ((int)($msg->user_id ?? 0) === -2
+            && ($msg->meta_msg_array['content']['attr_options']['ignore_rest_api'] ?? false) === true
+            && preg_match('/\A⚠️ \*\*(?:MAX не подтвердил доставку сообщения|Сообщение не доставлено в (?:MAX|Telegram))\.\*\*\R/u', $msg->msg ?? '')) {
+            return '📭 [Доставка LHC]:';
+        }
         if ($msg->name_support != '') {
             return '🤖 [' . self::escapeTelegramHtml($msg->name_support) . ']:';
         }

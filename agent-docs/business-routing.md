@@ -87,6 +87,12 @@ Incoming webhook 12 (`max`) handles forwarded messages with an image as the firs
 `img_4`, before the generic forwarded-text rule. The native image downloader reads
 `message.link.message.attachments`. The message template keeps the visitor’s comment and the original caption.
 
+For REST 85 SendMessage, `MaxDnsRetry` allows one native retry of an unsplit text request
+to the configured MAX endpoint after the specific pre-send DNS resolution timeout with HTTP 0
+and an empty response. Generic timeouts, denied requests, uploads and HTTP failures are never retried.
+Only the final result reaches message ID mapping and trigger 2173. The operator topic labels internal
+delivery warnings as «Доставка LHC». To test without network access, run `php tests/MaxDnsRetryTest.php`.
+
 MAX may return the same `403 chat.denied` for a reminder and the subsequent automatic closure.
 `TelegramLiveHelperChatOperator::isRepeatedMaxAutoCloseFailure` omits the second warning from the operator
 topic only when the first has a delivery receipt in that topic and no visitor or operator message intervened.

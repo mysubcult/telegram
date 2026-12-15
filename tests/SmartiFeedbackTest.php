@@ -8,14 +8,14 @@ if (PHP_SAPI !== 'cli') {
 
 // Provider-only integration checks. All messages are synthetic and rolled back;
 // no sender, native outgoing trigger, HTTP client or queue runner is executed.
-chdir(dirname(__DIR__, 3));
+chdir(getenv('LHC_TEST_ROOT') ?: dirname(__DIR__, 3));
 require 'lib/vendor/autoload.php';
 require 'ezcomponents/Base/src/base.php';
 spl_autoload_register(['ezcBase', 'autoload'], true, false);
 erLhcoreClassSystem::init();
 ezcBaseInit::setCallback('ezcInitDatabaseInstance', 'erLhcoreClassLazyDatabaseConfiguration');
 require_once 'extension/lhctelegram/bootstrap/bootstrap.php';
-require_once 'extension/lhctelegram/providers/SmartiFeedback.php';
+require_once __DIR__.'/../providers/SmartiFeedback.php';
 
 use LiveHelperChatExtension\lhctelegram\providers\SmartiFeedback;
 
@@ -134,6 +134,13 @@ try {
     checkFeedback(feedbackRun($chat, 'claim_invite') === 'continue', 'Missing consent blocks invitation');
     checkFeedback(feedbackRun(feedbackFixture(5, 3600), 'claim_invite') === 'continue', 'A recent answer blocks invitation');
     checkFeedback(feedbackRun(feedbackFixture(1, 46800, 'Проверю ваш файл и вернусь с ответом.'), 'claim_invite') === 'continue', 'An outstanding operator promise blocks invitation');
+    checkFeedback(feedbackRun(feedbackFixture(1, 46800, 'Можете направить нам документ? Мы подпишем его в ответ.'), 'claim_invite') === 'continue', 'An outstanding document signature blocks invitation');
+    checkFeedback(feedbackRun(feedbackFixture(5, 46800, 'Уточните, пожалуйста, в каких именно полях стоят знаки вопроса — тогда подскажу точнее.'), 'claim_invite') === 'continue', 'A requested diagnostic detail blocks invitation');
+    $chat = feedbackFixture(1);
+    saveFeedbackVars($chat, ['pd_consent' => '1', 'sd_activation_task' => 'test_access']);
+    feedbackMessage($chat, 1, 'Если вас попросили подтвердить тест EOBD, пришлите экран результатов сканирования или меню функций EOBD.', 47000);
+    feedbackMessage($chat, 1, 'Данные тестового аккаунта выданы.', 46800);
+    checkFeedback(feedbackRun($chat, 'claim_invite') === 'continue', 'Credentials after test instructions do not mean the test was completed');
     $chat = feedbackFixture();
     feedbackMessage($chat, 0, 'Спасибо', 0);
     checkFeedback(feedbackRun($chat, 'claim_invite') === 'continue', 'A fresh visitor acknowledgement resets the quiet period');
@@ -151,6 +158,12 @@ try {
         checkFeedback(feedbackRun($chat, 'claim') === $route, 'Waiting for business hours must resume ordinary routing');
         checkFeedback(!isset(feedbackMeta($waiting)['content']['smarti_feedback']), 'A pending purchase is not a review');
         checkFeedback(feedbackRun($chat, 'close') === 'continue', 'Feedback guard must not close a continuing request');
+        $chat = feedbackFixture($status);
+        feedbackInvite($chat);
+        $result = feedbackMessage($chat, 0, 'Подключение по EOBD успешно');
+        checkFeedback(feedbackRun($chat, 'claim') === $route, 'Successful EOBD checkpoint must resume ordinary routing');
+        checkFeedback(!isset(feedbackMeta($result)['content']['smarti_feedback']), 'A diagnostic checkpoint is not a review');
+        checkFeedback(feedbackRun($chat, 'close') === 'continue', 'A diagnostic checkpoint must not close the request');
     }
 
     $chat = feedbackFixture(5, 200000);

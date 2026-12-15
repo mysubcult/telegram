@@ -111,3 +111,22 @@ Telegram bridge has a MIME fallback for attachments without a supplied type.
 After a core or trigger update, run `php extension/lhctelegram/tests/SmartiOgaTest.php`
 from `lhc_web`. It exercises both consent flows and expands the REST history
 into a local payload using a real Ogg Opus fixture.
+
+## Consent and test routing (2026-12-15)
+
+Native 2086 tracks `pd_consent_last_seen_msg` separately from the already-sent
+consent card (`pd_consent_requested`, legacy `pd_consent_req_msg`). Subsequent
+messages and media are still processed locally by 2089 and 2164 before the
+second-card guard; the saved-question flag is not reset by a greeting.
+2078 and 2082 require a supported software for `test_access`: Diagzone, X-DIAG,
+ProDiag, X-PRO5 or ADS. Invalid or missing selections reach a clarification
+leaf with the existing pending-turn follow-up. Other activation tasks are
+unchanged. Native migration: `tools/smarti-digest-routing-native.php` (default
+rolled-back preview, explicit `--apply`). The migration checks the existing
+shape and verifies both routes inside a transaction before commit; it backs up
+2086, 2078 and 2082 and records the new leaf ID in
+`/root/lhc-production-backups/digest-20261215-worker2/native-before.json`.
+Restore only these exact rows if rollback is required, after checking for
+subsequent edits, then remove the newly created clarification leaf.
+`tests/SmartiDigestRoutingTest.php` verifies native conditions and state actions
+without sending messages; `SmartiOgaTest.php` covers the media route.

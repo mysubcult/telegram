@@ -60,6 +60,7 @@ class SmartiPurchaseReference
             if (stripos($message, '[quote') !== false || str_contains($message, '↪️ Пересланное сообщение')) {
                 continue;
             }
+            $message = preg_replace('~https?://\S+~iu', '', $message);
             if (preg_match_all('~(?<![\pL\pN_-])(' . $pattern . ')(?![\pL\pN_-])~iu', $message, $matches)) {
                 foreach ($matches[1] as $match) {
                     if ($reference !== '' && strcasecmp($reference, $match) !== 0) {
@@ -69,8 +70,10 @@ class SmartiPurchaseReference
                 }
             }
             // Recognize an actual supplied order number, not an incidental reference in a URL or prose.
-            $paymentPrefix = '(?:(?:я\s+)?(?:оплатил[аи]?|оплачено|подписка\s+оплачена|подписку\s+оплатил[аи]?)(?:\s+подписку)?[\s,.:;]+)?';
-            if (preg_match('~^\s*' . $paymentPrefix . '(?:(?:мой\s+)?заказ\s*|номер\s+заказа\s*)?[:#№\s]*' . $pattern . '(?=\s|[.,;!?]|$)~iu', $message)) {
+            $greeting = '(?:(?:здравствуйте|добрый\s+(?:день|вечер)|доброе\s+утро|привет)[\s!,.]+)?';
+            $software = '(?:Diagzone|CanDiag|X-DIAG|X-PRO\s*5|ProDiag|ADS)';
+            $paymentPrefix = '(?:(?:я\s+)?(?:оплатил[аи]?|оплачено|подписка\s+оплачена|подписку\s+оплатил[аи]?)(?:\s+подписку)?(?:\s+' . $software . ')?[\s,.:;]+)?';
+            if (preg_match('~^\s*' . $greeting . $paymentPrefix . '(?:(?:мой\s+)?заказ\s*|номер\s+заказа\s*)?[:#№\s]*' . $pattern . '(?=\s|[.,;!?]|$)~iu', $message)) {
                 $given = true;
             }
         }

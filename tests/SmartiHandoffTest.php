@@ -71,6 +71,10 @@ checkHandoff(!str_contains(handoffNotification('call_operator', '', '', ['ai_act
 checkHandoff(!str_contains(handoffNotification('handoff_serial_operator', '', '', ['ai_action_args' => $test, 'sd_activation_task' => 'activation_after_payment']), 'ProDiag'), 'Wrong task');
 $test['summary'] = 'Для теста используется ProDiag.';
 checkHandoff(substr_count(handoffNotification('handoff_serial_operator', '', '', ['ai_action_args' => $test]), 'ProDiag') === 1, 'Duplicate software');
+$button = ['sd_summary_ready' => '0', 'sd_activation_task' => 'test_access', 'ai_action_args' => ['software' => ' ProDiag ', 'summary' => 'synthetic-secret']];
+$text = handoffNotification('handoff_serial_operator', '', '', $button);
+checkHandoff(str_contains($text, 'Программа для теста — ProDiag.') && !str_contains($text, 'synthetic-secret'), 'Explicit test button must retain only validated software');
+checkHandoff(!str_contains(handoffNotification('call_sales', '', '', $button), 'ProDiag'), 'Unrelated handoff used stale software');
 
 $manual = handoffNotification('handoff_serial_operator', $summary, 'test_access', ['sd_activation_task' => 'activation_after_payment']);
 checkHandoff(strpos($manual, 'тестовый доступ') === false, 'Button task did not take precedence');

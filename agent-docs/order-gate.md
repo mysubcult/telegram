@@ -93,3 +93,12 @@ A message starting with «Подписка оплачена заказ …» qua
 order lookup as «Оплатил подписку …». For `test_access`, the handoff can use the separate
 `software` enum to retain the selected program even when the sensitive sentence is dropped.
 No free text from that field is rendered.
+
+2026-12-15: an explicit order preceded by a greeting and a payment statement with
+an optional supported software name is also recognized, e.g. «Здравствуйте! Оплатил
+подписку Diagzone, заказ № …». URLs are excluded, and all existing visitor-only,
+ambiguity and unverified-evidence checks still apply. The test handoff requires a
+valid `software` enum in native 2078 (before clearing pending) and in 2082 for the
+explicit test task button; clarification retains the pending turn and the serial.
+The handoff renderer retains only the allowlisted program even on the explicit
+button path with an invalidated free-text summary.

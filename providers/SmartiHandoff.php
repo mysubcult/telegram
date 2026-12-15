@@ -40,6 +40,7 @@ class SmartiHandoff
         $chat = $params['chat'];
         $vars = $chat->chat_variables_array;
         $summary = '';
+        $allowedSoftware = ['Diagzone', 'X-DIAG', 'ProDiag', 'X-PRO5', 'ADS'];
         if ((int)$chat->gbot_id === 121 && ($vars['sd_summary_ready'] ?? '') === '1' &&
             in_array($vars['ai_function_name'] ?? '', ['call_operator', 'call_sales', 'call_service', 'handoff_serial_operator'], true)) {
             $args = $vars['ai_action_args'] ?? [];
@@ -49,13 +50,12 @@ class SmartiHandoff
             if ($testAccess) {
                 // A credential label can remove the whole first sentence. Never
                 // copy its contents back into a visitor-visible notification.
-                $software = $args['software'] ?? '';
-                $allowed = ['Diagzone', 'X-DIAG', 'ProDiag', 'X-PRO5', 'ADS'];
+                $software = is_string($args['software'] ?? null) ? trim($args['software']) : null;
                 if ($software === '' && is_string($args['summary'] ?? null)
                     && preg_match('/\AКлиент просит логин и пароль для теста в (Diagzone|X-DIAG|ProDiag|X-PRO5|ADS)\.(?:\s|$)/u', $args['summary'], $match)) {
                     $software = $match[1]; // Legacy call without the structured field.
                 }
-                if (in_array($software, $allowed, true)
+                if (in_array($software, $allowedSoftware, true)
                     && !preg_match('/\b' . preg_quote($software, '/') . '\b/iu', $summary)) {
                     $summary = trim($summary . ' Программа для теста — ' . $software . '.');
                 }
@@ -65,6 +65,17 @@ class SmartiHandoff
                 && preg_match('/^[0-9]{12}$/D', $serial) && !str_contains($summary, $serial)
                 && !str_contains($params['msg'], $serial)) {
                 $summary = trim($summary . ' Серийный номер прибора: ' . $serial . '.');
+            }
+        }
+        // The legacy explicit task button invalidates the old free-text summary.
+        // Retain only the structured, allowlisted software from that serial turn.
+        if ($summary === '' && (int)$chat->gbot_id === 121
+            && ($vars['sd_summary_ready'] ?? '') === '0'
+            && ($vars['ai_function_name'] ?? '') === 'handoff_serial_operator'
+            && ($vars['sd_activation_task'] ?? '') === 'test_access') {
+            $software = $vars['ai_action_args']['software'] ?? null;
+            if (is_string($software) && in_array(trim($software), $allowedSoftware, true)) {
+                $summary = 'Программа для теста — ' . trim($software) . '.';
             }
         }
         $block = $summary === '' ? '' : "\n\nПодведу итог нашего разговора:\n\n" . $summary . "\n\nЕсли я что-то упустил, дополните меня здесь.";

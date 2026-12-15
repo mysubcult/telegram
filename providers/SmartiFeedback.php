@@ -169,7 +169,33 @@ class SmartiFeedback
     {
         // Native pending/handoff flags are checked separately; an operator's free
         // text promise has no structured LHC field and must conservatively wait.
-        return (bool)preg_match('/(?:\b(?:проверю|уточню|посмотрю|пришлю|перезвоню|подождите|ожидайте)\b|верн(?:усь|ёмся|емся)\s+с\s+ответом|переда(?:м|л[аи]?)\s+(?:вопрос|запрос|информацию)|ожида(?:ем|ется)\s+ответ)/iu', $text);
+        return (bool)preg_match('/(?:\b(?:проверю|уточню|посмотрю|пришлю|перезвоню|подождите|ожидайте|подпишем)\b|верн(?:усь|ёмся|емся)\s+с\s+ответом|переда(?:м|л[аи]?)\s+(?:вопрос|запрос|информацию)|ожида(?:ем|ется)\s+ответ)/iu', $text);
+    }
+
+    private static function awaitsDetails(string $text): bool
+    {
+        // Explicit requests for diagnostic facts indicate that the answer is
+        // provisional. Do not treat generic offers of further help as a block.
+        $text = self::normalize($text);
+        return (bool)preg_match('~(*UCP)\b(?:уточните|сообщите|напишите|пришлите|скажите)\b.{0,90}\b(?:в\s+каких|в\s+каком|куда|какая|какие|какой|где|что\s+важнее|марки\s+и\s+годы|имя\s+сбойного|скриншот\s+(?:ошибки|результатов))\b~iu', $text);
+    }
+
+    private static function awaitingTest(array $msgs, array $vars): bool
+    {
+        // The !setup card asks the customer to confirm the EOBD test. Login
+        // details alone are not confirmation that the requested test completed.
+        if ((($vars['sd_activation_task'] ?? '') ?: ($vars['ai_action_args']['task'] ?? '')) !== 'test_access') {
+            return false;
+        }
+        foreach ($msgs as $msg) {
+            if ((int)$msg['user_id'] === 0) {
+                return false;
+            }
+            if (preg_match('~подтвердить\s+тест\s+EOBD.{0,100}пришлите\s+экран~iu', $msg['msg'])) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static function acknowledgement(array $msg): bool
@@ -188,6 +214,19 @@ class SmartiFeedback
             || (bool)preg_match('~(*UCP)\b(?:в\s+рабочее\s+время|в\s+понедельник|завтра)\s+(?:оформлю|оплачу|напишу|обращусь|активирую|продлю)\b~iu', $text);
     }
 
+    // A standalone EOBD result is an activation checkpoint, not an opinion
+    // about the quality of our support. Keep the next step with the assistant/operator.
+    private static function testResult(array $batch): bool
+    {
+        foreach ($batch as $msg) {
+            $text = self::normalize($msg['msg']);
+            if (preg_match('~(*UCP)^(?:(?:подключение|проверка|тест|связь|диагностика)\s+(?:по\s+|через\s+|в\s+)?eobd\s+(?:(?:прош[её]л|прошла|прошло)\s+)?(?:успешн\pL*|есть|работает|не\s+(?:работает|прош[её]л|прошла|прошло))|eobd\s+(?:подключился|работает|не\s+(?:работает|подключается)|успешн\pL*))[\s.!👍]*$~iu', $text)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static function media(array $msg): bool
     {
         $content = self::meta($msg)['content'] ?? [];
@@ -203,7 +242,7 @@ class SmartiFeedback
         }
         $msgs = self::messages($chat);
         $answer = self::answer($msgs);
-        if (!$answer || (int)$answer['time'] > $now - self::INVITE_DELAY || self::promise($answer['msg'])) {
+        if (!$answer || (int)$answer['time'] > $now - self::INVITE_DELAY || self::promise($answer['msg']) || self::awaitsDetails($answer['msg']) || self::awaitingTest($msgs, $vars)) {
             return 'continue';
         }
         foreach ($msgs as $msg) {
@@ -331,7 +370,7 @@ class SmartiFeedback
         // Truncation would silently lose earlier feedback or an unresolved question.
         // Oversized/media batches are therefore returned to the ordinary workflow.
         $text = implode("\n\n", array_column($batch, 'msg'));
-        if (count($batch) > 8 || mb_strlen($text) > 8000 || array_filter($batch, [self::class, 'media']) || self::waitingForWork($batch)) {
+        if (count($batch) > 8 || mb_strlen($text) > 8000 || array_filter($batch, [self::class, 'media']) || self::waitingForWork($batch) || self::testResult($batch)) {
             return self::resume($chat, $vars);
         }
         $state['phase'] = 'classifying';
@@ -378,7 +417,7 @@ class SmartiFeedback
             unset($vars['sd_feedback_input'], $vars['sd_feedback_result']);
             return 'stale';
         }
-        if (self::waitingForWork($batch)) {
+        if (self::waitingForWork($batch) || self::testResult($batch)) {
             return self::resume($chat, $vars);
         }
         $valid = is_array($result) && isset($result['request_id'], $result['kind'], $result['sentiment'], $result['needs_help'])
@@ -493,6 +532,13 @@ class SmartiFeedback
         $msgs = self::messages($chat);
         if (self::interrupted($chat, $state, $msgs) || self::visitors($msgs, $state)) {
             return 'continue';
+        }
+        if ($state['phase'] === 'waiting') {
+            $answer = self::answer($msgs);
+            if ($answer && (self::promise($answer['msg']) || self::awaitsDetails($answer['msg']) || self::awaitingTest($msgs, $vars))) {
+                $route = self::resume($chat, $vars);
+                return $route === 'resume_bot' ? 'restore_bot' : $route;
+            }
         }
         if ($state['phase'] === 'feedback') {
             $byId = array_column($msgs, null, 'id');

@@ -76,3 +76,11 @@ Manifest содержит символические ID `group`, `rest_api`, `ti
 `tests/SmartiFeedbackNativeTest.php` запускает native preview с изолированным dispatcher и подменённым HTTP: приглашение, классификация, благодарность, закрытие, продолжение помощи, повторные/устаревшие события, ошибки и попытки изменить соседние chat variables. Тест откатывает синтетические данные и не отправляет сообщения. Он предназначен для запуска до установки; на рабочей конфигурации защита миграции отклонит повторное создание группы.
 
 Перед включением проверены оба PHP-сценария, пять синтетических запросов реальному классификатору и 2160 комбинаций штатных условий Telegram/MAX. В сводке отдельно проверяются поздние метки, контекст и исключение служебных сообщений (`/root/smartdiag-fix/tests/test_digest_feedback.py`). Проверка живой установки ограничена состоянием очередей, таймера и конфигурации; обращения клиентов для тестов не создаются.
+
+2026-12-15: explicit requests for missing diagnostic facts, outstanding signing
+promises, and an EOBD test still awaiting confirmation block the feedback
+invitation and silent closure in the native feedback workflow. A standalone
+EOBD result such as «Подключение по EOBD успешно» returns directly to assistance
+instead of being labelled an opinion on support. The global LHC inactivity
+fallback remains unchanged: the core has no scoped pre-close veto for these
+business chats. Do not disable global timers to alter this single workflow.

@@ -127,6 +127,10 @@ try {
     $quoted = $msg(0, "[quote=123]Заказ {$order}[/quote]Подскажите");
     checkVisitorOrder(!$branch($quoted), 'No references from a quote, bot, operator or other chat');
     checkVisitorOrder(!$branch($msg(0, "Подписка не оплачена заказ $order")), 'Negative payment mention must not trigger reuse');
+    checkVisitorOrder(!$branch($msg(0, "Здравствуйте! Заказ не оплачен: $order")), 'Greeting cannot turn unpaid mention into supplied order');
+    checkVisitorOrder(!$branch($msg(0, "https://example.test/$order")), 'An order embedded in a link is not evidence');
+    $greetingOrder = $msg(0, "Здравствуйте! Оплатил подписку Diagzone, заказ № $order. Серийный номер адаптера: $number. Жду логин и пароль для активации.");
+    checkVisitorOrder((int)$branch($greetingOrder) === (int)$helper->id && $chat->smarti_visitor_order === $order, 'Greeting and software name must not hide a supplied order');
     $paidOrder = $msg(0, "Подписка оплачена заказ $order");
     checkVisitorOrder((int)$branch($paidOrder) === (int)$helper->id && $chat->smarti_visitor_order === $order, 'Supplied order lost after payment statement');
     $msg(0, "оплатил подписку Заказ #$order, как я понял необходима активация");

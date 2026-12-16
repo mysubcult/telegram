@@ -196,8 +196,14 @@ class TelegramFix
 
         // A reply to a proposal asks to rework it
         $parent = self::findByStatusMessage($bot, $replyTopicMsgId);
+        // A reply arriving after a manual note was closed belongs to the new
+        // digest. It must not turn into a legacy AI proposal.
+        $closedNote = (int)$bot->id === 1 && self::isClosedManualNote($parent);
+        if ($closedNote) {
+            $parent = null;
+        }
         // Text in the digest topic while a pack is open goes to the pack (a new item of the owner, or a remark on the built pack)
-        if ($parent === null && $threadId > 0 && $threadId === self::digestTopicId($bot)) {
+        if (!$closedNote && $parent === null && $threadId > 0 && $threadId === self::digestTopicId($bot)) {
             $parent = self::openPack($bot, $threadId);
         }
         $packParent = $parent !== null && (in_array($parent['status'], array('vote', 'taken', 'dropped'), true) || strpos((string)$parent['status'], 'pack') === 0);
@@ -232,7 +238,7 @@ class TelegramFix
         }
 
         $db = \ezcDbInstance::get();
-        $stmt = $db->prepare('INSERT INTO lhc_telegram_fix (status, engine, bot_id, group_chat_id, thread_id, chat_id, target_msg_id, target_text, request_msg_id, status_msg_id, parent_id, operator_user_id, operator_name, comment, proposal, result, ctime, utime) VALUES (:status, :engine, :bot_id, :group_chat_id, :thread_id, :chat_id, :target_msg_id, :target_text, :request_msg_id, :status_msg_id, :parent_id, :operator_user_id, :operator_name, :comment, \'\', \'\', :ctime, :utime)');
+        $stmt = $db->prepare('INSERT INTO lhc_telegram_fix (status, engine, bot_id, group_chat_id, thread_id, chat_id, target_msg_id, target_text, request_msg_id, status_msg_id, parent_id, operator_user_id, operator_name, comment, proposal, result, ctime, utime, display_no) VALUES (:status, :engine, :bot_id, :group_chat_id, :thread_id, :chat_id, :target_msg_id, :target_text, :request_msg_id, :status_msg_id, :parent_id, :operator_user_id, :operator_name, :comment, \'\', \'\', :ctime, :utime, :display_no)');
         // A new request is a note for the digest; a revision of an older proposal is made by the AI of its parent
         $engine = $parent !== null ? ((string)$parent['engine'] !== '' ? (string)$parent['engine'] : 'deepseek') : '';
         $stmt->bindValue(':status', $parent === null ? 'note' : 'new', \PDO::PARAM_STR);
@@ -249,17 +255,37 @@ class TelegramFix
         $stmt->bindValue(':operator_user_id', (int)$operator->user_id, \PDO::PARAM_INT);
         $stmt->bindValue(':operator_name', (string)$operator->user->name_support, \PDO::PARAM_STR);
         $stmt->bindValue(':comment', mb_substr($comment, 0, 4000), \PDO::PARAM_STR);
-        $stmt->bindValue(':ctime', time(), \PDO::PARAM_INT);
-        $stmt->bindValue(':utime', time(), \PDO::PARAM_INT);
-        $stmt->execute();
-        $fixId = (int)$db->lastInsertId();
+        $numberedNote = $parent === null && self::isSmartDiagNote($db, $bot, $chatId);
+        $displayNo = 0;
+        if ($numberedNote) {
+            $db->beginTransaction();
+        }
+        try {
+            if ($numberedNote) {
+                $displayNo = self::allocateNoteNumber($db, (int)$bot->id);
+            }
+            $stmt->bindValue(':display_no', $displayNo, \PDO::PARAM_INT);
+            $now = time();
+            $stmt->bindValue(':ctime', $now, \PDO::PARAM_INT);
+            $stmt->bindValue(':utime', $now, \PDO::PARAM_INT);
+            $stmt->execute();
+            $fixId = (int)$db->lastInsertId();
+            if ($numberedNote) {
+                $db->commit();
+            }
+        } catch (\Throwable $e) {
+            if ($numberedNote) {
+                $db->rollBack();
+            }
+            throw $e;
+        }
 
         $ack = self::send($bot, array_filter(array(
             'chat_id' => $groupChatId,
             'message_thread_id' => $threadId,
             'reply_parameters' => array('message_id' => $message->getMessageId()),
             'parse_mode' => $parent === null ? 'HTML' : null,
-            'text' => $parent === null ? self::noteText($fixId, $operator->user->name_support, $comment) : ($packParent
+            'text' => $parent === null ? self::noteText($displayNo ?: $fixId, $operator->user->name_support, $comment) : ($packParent
                 ? ($parent['status'] === 'pack' ? '➕ Добавляю ваш пункт в пакет' : ($parent['status'] === 'pack_ready' ? '🧩 Учитываю замечание, пакет пересоберётся' : '✍️ Учитываю уточнение в пункте')) . ' (' . self::engineName($engine) . ')…'
                 : '🛠 Переделываю правку с учётом комментария (' . self::engineName($engine) . ')…'),
             'reply_markup' => $parent === null ? self::noteKeyboard($fixId) : null,
@@ -269,6 +295,20 @@ class TelegramFix
             $update->bindValue(':msg_id', (int)$ack->getResult()->getMessageId(), \PDO::PARAM_INT);
             $update->bindValue(':id', $fixId, \PDO::PARAM_INT);
             $update->execute();
+            if ($numberedNote) {
+                // If the digest closed while Telegram was acknowledging the
+                // new note, do not leave a stale active control button.
+                $status = $db->prepare('SELECT status FROM lhc_telegram_fix WHERE id=:id');
+                $status->execute(array(':id' => $fixId));
+                if ($status->fetchColumn() !== 'note') {
+                    $msgId = (int)$ack->getResult()->getMessageId();
+                    if ($threadId > 0 && $threadId === self::digestTopicId($bot)) {
+                        self::deleteMessage($bot, $groupChatId, $msgId);
+                    } else {
+                        self::clearButtons($bot, $groupChatId, $msgId);
+                    }
+                }
+            }
         }
 
         // A proposal or a request still in work is replaced by the child (the service drops a late result of the parent)
@@ -286,10 +326,54 @@ class TelegramFix
         return $ack;
     }
 
-    private static function noteText($fixId, $operatorName, $comment)
+    // Keep partner/OzReply notes outside the SmartDiag digest's numbering.
+    private static function isSmartDiagNote($db, $bot, $chatId)
+    {
+        if ((int)$bot->id !== 1) {
+            return false;
+        }
+        if (!$chatId) {
+            return true;
+        }
+        // Same scope as SMARTDIAG_FIX in smartdiag-fix/digest_ai.py.
+        $stmt = $db->prepare('SELECT c.id FROM lh_chat c WHERE c.id = :chat_id AND c.dep_id <> 6 AND c.theme_id NOT IN (15,21,22)
+            AND NOT EXISTS (SELECT 1 FROM lhc_telegram_chat partner WHERE partner.chat_id=c.id AND partner.type=1 AND partner.bot_id=3)
+            AND NOT EXISTS (SELECT 1 FROM lh_incoming_webhook incoming WHERE incoming.id=c.iwh_id AND incoming.dep_id=6)');
+        $stmt->bindValue(':chat_id', $chatId, \PDO::PARAM_INT);
+        $stmt->execute();
+        return $stmt->fetchColumn() !== false;
+    }
+
+    // The caller holds a transaction. The digest closer takes this same row lock
+    // before closing notes/resetting the sequence. Zero means the first new-style
+    // digest has not been closed yet; keep the existing displayed IDs until then.
+    private static function allocateNoteNumber($db, $botId)
+    {
+        $stmt = $db->prepare('INSERT INTO lhc_telegram_fix_note_sequence (bot_id) VALUES (:bot_id) ON DUPLICATE KEY UPDATE bot_id=bot_id');
+        $stmt->execute(array(':bot_id' => $botId));
+        $stmt = $db->prepare('SELECT next_no FROM lhc_telegram_fix_note_sequence WHERE bot_id=:bot_id FOR UPDATE');
+        $stmt->execute(array(':bot_id' => $botId));
+        $number = (int)$stmt->fetchColumn();
+        if ($number === 0) {
+            return 0;
+        }
+
+        // Notes that survived the previous cut keep their displayed number.
+        $stmt = $db->prepare("SELECT COALESCE(NULLIF(display_no,0),id) FROM lhc_telegram_fix WHERE bot_id=:bot_id AND status='note'");
+        $stmt->execute(array(':bot_id' => $botId));
+        $occupied = array_fill_keys($stmt->fetchAll(\PDO::FETCH_COLUMN), true);
+        while (isset($occupied[$number])) {
+            ++$number;
+        }
+        $stmt = $db->prepare('UPDATE lhc_telegram_fix_note_sequence SET next_no=:next_no WHERE bot_id=:bot_id');
+        $stmt->execute(array(':next_no' => $number + 1, ':bot_id' => $botId));
+        return $number;
+    }
+
+    private static function noteText($displayNo, $operatorName, $comment)
     {
         $e = function ($text) { return htmlspecialchars((string)$text, ENT_NOQUOTES); };
-        return '📝 <b>Заметка #' . (int)$fixId . '</b> для следующей сводки (' . $e($operatorName) . '): «' . $e(self::short($comment, 1500)) . "»\n"
+        return '📝 <b>Заметка #' . (int)$displayNo . '</b> для следующей сводки (' . $e($operatorName) . '): «' . $e(self::short($comment, 1500)) . "»\n"
             . '<i>Сейчас ничего не правится: заметка попадёт в файл для ИИ под сводкой. Дополнить — ответьте на это сообщение.</i>';
     }
 
@@ -298,22 +382,53 @@ class TelegramFix
         return new \Longman\TelegramBot\Entities\InlineKeyboard(array(array('text' => '✖️ Убрать', 'callback_data' => self::CALLBACK_NOTE_DROP . '||' . (int)$fixId)));
     }
 
+    private static function isClosedManualNote($row)
+    {
+        return is_array($row) && (string)$row['engine'] === '' &&
+            ($row['status'] === 'dismissed' ||
+                ($row['status'] === 'applied' && strpos((string)$row['result'], 'разобрано по выгрузке ') === 0));
+    }
+
     private static function addToNote($message, $bot, $note, $comment, $operator)
     {
         $db = \ezcDbInstance::get();
-        $stmt = $db->prepare("UPDATE lhc_telegram_fix SET comment = :comment, utime = :utime WHERE id = :id AND status = 'note'");
-        $text = mb_substr($note['comment'] . "\n" . $comment, 0, 4000);
-        $stmt->bindValue(':comment', $text, \PDO::PARAM_STR);
-        $stmt->bindValue(':utime', time(), \PDO::PARAM_INT);
-        $stmt->bindValue(':id', (int)$note['id'], \PDO::PARAM_INT);
-        $stmt->execute();
+        $db->beginTransaction();
+        try {
+            // Read the latest text and status under the same row lock as the
+            // digest closer, so simultaneous replies cannot overwrite each other.
+            $stmt = $db->prepare('SELECT * FROM lhc_telegram_fix WHERE id=:id AND bot_id=:bot_id FOR UPDATE');
+            $stmt->execute(array(':id' => (int)$note['id'], ':bot_id' => (int)$bot->id));
+            $current = $stmt->fetch(\PDO::FETCH_ASSOC);
+            if ($current && $current['status'] === 'note') {
+                $note = $current;
+                $stmt = $db->prepare("UPDATE lhc_telegram_fix SET comment = :comment, utime = :utime WHERE id = :id AND status = 'note'");
+                $text = mb_substr($note['comment'] . "\n" . $comment, 0, 4000);
+                $stmt->bindValue(':comment', $text, \PDO::PARAM_STR);
+                $stmt->bindValue(':utime', time(), \PDO::PARAM_INT);
+                $stmt->bindValue(':id', (int)$note['id'], \PDO::PARAM_INT);
+                $stmt->execute();
+            }
+            $db->commit();
+        } catch (\Throwable $e) {
+            $db->rollBack();
+            throw $e;
+        }
+        if (!$current || $current['status'] !== 'note') {
+            if ((int)$bot->id === 1) {
+                // Re-read the parent; a just-closed manual note becomes a
+                // new note rather than silently dropping the operator's reply.
+                return self::handleRequest($message, $bot, $comment);
+            }
+            self::dropInDigest($message, $bot);
+            return \Longman\TelegramBot\Request::emptyResponse();
+        }
         new \Longman\TelegramBot\Telegram($bot->bot_api, $bot->bot_username);
         if ($stmt->rowCount() > 0) {
             \Longman\TelegramBot\Request::editMessageText(array(
                 'chat_id' => $note['group_chat_id'],
                 'message_id' => (int)$note['status_msg_id'],
                 'parse_mode' => 'HTML',
-                'text' => self::noteText($note['id'], $note['operator_name'], $text),
+                'text' => self::noteText((int)($note['display_no'] ?? 0) ?: $note['id'], $note['operator_name'], $text),
                 'link_preview_options' => array('is_disabled' => true),
                 'reply_markup' => self::noteKeyboard($note['id']),
             ));

@@ -164,6 +164,83 @@ try {
     checkVisitorOrder($chat->chat_variables_array['ai_action_args']['summary'] === $state['ai_action_args']['summary'], 'Original handoff summary restored');
     $resume = erLhcoreClassGenericBotActionConditions::process($chat,$collectActions['purchaseResume'],$collect,$params);
     checkVisitorOrder((int)$resume['trigger_id'] === 2082, 'Original activation route restored');
+
+    // Marketplace order numbers and Russian serial abbreviations (case #27733).
+    $mpChat = new erLhcoreClassModelChat();
+    $mpChat->gbot_id = 121;
+    $mpChat->dep_id = 4;
+    $mpChat->status = erLhcoreClassModelChat::STATUS_BOT_CHAT;
+    $mpChat->nick = 'Synthetic marketplace';
+    $mpChat->hash = sha1(random_bytes(24));
+    $mpChat->time = time();
+    $mpChat->saveThis();
+    $mpState = ['pd_consent' => '1', 'sd_order_pending' => '1', 'sd_order_return' => 'activation',
+        'sd_activation_task' => 'activation_after_payment', 'ai_function_name' => 'handoff_serial_operator',
+        'ai_action_args' => ['task' => 'activation_after_payment', 'serial_number' => '988431153336', 'summary' => 'Активация.']];
+    $mpReset = function (array $changes = []) use ($mpChat, $mpState) {
+        $mpChat->chat_variables_array = array_replace($mpState, $changes);
+        $mpChat->chat_variables = json_encode($mpChat->chat_variables_array);
+        $mpChat->updateThis(['update' => ['chat_variables']]);
+    };
+    $mpMsg = function ($text) use ($mpChat) {
+        $m = new erLhcoreClassModelmsg();
+        $m->chat_id = $mpChat->id;
+        $m->user_id = 0;
+        $m->time = time();
+        $m->msg = $text;
+        $m->saveThis();
+        return $m;
+    };
+    $mpBranch = function ($m) use ($mpChat, $actions, $intake) {
+        return erLhcoreClassGenericBotActionConditions::process($mpChat, $actions['priorVisitorOrder'], $intake, ['chat' => $mpChat, 'msg' => $m])['trigger_id'] ?? null;
+    };
+    $mpReset();
+    $ymMsg = $mpMsg('Здравствуйте номер заказа 65443149697 сн 988431153336');
+    checkVisitorOrder((int)$mpBranch($ymMsg) === (int)$helper->id && $mpChat->smarti_visitor_order === '65443149697' && $mpChat->smarti_visitor_purchase_kind === 'order', 'Yandex Market order number not recognized');
+    // Phone number must not be treated as order
+    $mpMsg('Заказ не оплачен, телефон +79829126776');
+    checkVisitorOrder((int)$mpBranch($ymMsg) === (int)$helper->id && $mpChat->smarti_visitor_order === '65443149697', 'Phone number confused with order');
+    // Conflicting marketplace order -> empty
+    $mpConflict = $mpMsg('Заказ № 66630986-0473');
+    checkVisitorOrder(!$mpBranch($mpConflict), 'Conflicting marketplace orders should return empty');
+    // Single Ozon order on a fresh chat
+    $ozChat = new erLhcoreClassModelChat();
+    $ozChat->gbot_id = 121;
+    $ozChat->dep_id = 4;
+    $ozChat->status = erLhcoreClassModelChat::STATUS_BOT_CHAT;
+    $ozChat->nick = 'Synthetic Ozon';
+    $ozChat->hash = sha1(random_bytes(24));
+    $ozChat->time = time();
+    $ozChat->chat_variables = json_encode($mpState);
+    $ozChat->saveThis();
+    $ozMsg = new erLhcoreClassModelmsg();
+    $ozMsg->chat_id = $ozChat->id;
+    $ozMsg->user_id = 0;
+    $ozMsg->time = time();
+    $ozMsg->msg = 'Заказ № 66630986-0473';
+    $ozMsg->saveThis();
+    $ozRes = erLhcoreClassGenericBotActionConditions::process($ozChat, $actions['priorVisitorOrder'], $intake, ['chat' => $ozChat, 'msg' => $ozMsg])['trigger_id'] ?? null;
+    checkVisitorOrder((int)$ozRes === (int)$helper->id && $ozChat->smarti_visitor_order === '66630986-0473', 'Ozon order number not recognized');
+    // Russian serial abbreviations (сн / с/н)
+    foreach (['сн 988431153336', 'с/н 988431153336', 'S.N. 988431153336'] as $abbrText) {
+        $snChat = new erLhcoreClassModelChat();
+        $snChat->gbot_id = 121;
+        $snChat->dep_id = 4;
+        $snChat->status = erLhcoreClassModelChat::STATUS_BOT_CHAT;
+        $snChat->nick = 'Synthetic SN';
+        $snChat->hash = sha1(random_bytes(24));
+        $snChat->time = time();
+        $snChat->chat_variables = json_encode($mpState);
+        $snChat->saveThis();
+        $snMsg = new erLhcoreClassModelmsg();
+        $snMsg->chat_id = $snChat->id;
+        $snMsg->user_id = 0;
+        $snMsg->time = time();
+        $snMsg->msg = $abbrText;
+        $snMsg->saveThis();
+        $snRes = erLhcoreClassGenericBotActionConditions::process($snChat, $actions['priorVisitorOrder'], $intake, ['chat' => $snChat, 'msg' => $snMsg])['trigger_id'] ?? null;
+        checkVisitorOrder((int)$snRes === (int)$helper->id && $snChat->smarti_visitor_order === '988431153336' && $snChat->smarti_visitor_purchase_kind === 'serial', 'Serial abbreviation not recognized: ' . $abbrText);
+    }
     echo "Smarti visitor order checks passed.\n";
 } finally {
     $db->rollback();

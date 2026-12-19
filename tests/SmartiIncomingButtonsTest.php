@@ -125,5 +125,28 @@ foreach ($webhooks as $id=>$wh) {
     ensureButton($saved->chat_variables_array['pd_consent'] === '1' &&
         erLhcoreClassModelmsg::getCount(['filter'=>['chat_id'=>$chat->id,'user_id'=>0,'msg'=>$label]]) === 1,
         'Valid callback failed to execute actual consent action');
+
+    // Duplicate consent click (2087) while an active chat already has pd_consent=1 must be absorbed.
+    $openChat = new erLhcoreClassModelChat();
+    $openChat->gbot_id = 121;
+    $openChat->status = erLhcoreClassModelChat::STATUS_BOT_CHAT;
+    $openChat->iwh_id = $id;
+    $openChat->hash = sha1(random_bytes(20));
+    $openChat->chat_variables = '{"pd_consent":"1"}';
+    $openChat->saveThis();
+    $openRemote = 90000 + $id;
+    $db->prepare('INSERT INTO lh_chat_incoming(chat_id,incoming_id,chat_external_id,payload,utime)
+        VALUES (?,?,?,"{}",0)')->execute([$openChat->id, $id, $openRemote]);
+    $consentClick = fixtureData($id, 'trigger__' . $current . '__' . $msg->id, $mid, $openRemote);
+    [$cFiltered, $cData] = fixtureDispatch($wh, $consentClick);
+    ensureButton($cFiltered !== $wh && empty($wh->conditions_array['messages']) && $cData['messages'] === [],
+        'Duplicate consent click on active chat with pd_consent=1 was not absorbed');
+    SmartiIncomingButtons::releaseLocks();
+
+    // Open chat with pd_consent=0 must still let the consent click pass through.
+    $openChat->chat_variables = '{"pd_consent":"0"}';
+    $openChat->updateThis(['update' => ['chat_variables']]);
+    unchangedButton($wh, $consentClick, 'Consent click blocked while pd_consent=0 in active chat');
+    SmartiIncomingButtons::releaseLocks();
 }
-echo "OK — stale Telegram/MAX callbacks preserved chat, consent and history; valid consent and unrelated inputs passed\n";
+echo "OK — stale Telegram/MAX callbacks preserved chat, consent and history; valid consent, duplicate active consent and unrelated inputs passed\n";

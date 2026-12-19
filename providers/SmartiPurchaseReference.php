@@ -28,12 +28,14 @@ class SmartiPurchaseReference
                 $cutoff = (int)$params['msg']->id;
             }
             $query = \ezcDbInstance::get()->prepare(
-                "SELECT msg FROM lh_msg WHERE chat_id = :chat AND user_id = 0 AND id <= :cutoff AND (msg LIKE '%SD-%' OR msg REGEXP '[0-9]{12}') ORDER BY id DESC"
+                "SELECT msg FROM lh_msg WHERE chat_id = :chat AND user_id = 0 AND id <= :cutoff ORDER BY id DESC LIMIT 40"
             );
             $query->execute([':chat' => (int)$chat->id, ':cutoff' => $cutoff]);
             $messages = $query->fetchAll(\PDO::FETCH_COLUMN);
             $reference = self::uniqueOrder($messages);
-            if ($reference !== '') {
+            if ($reference === null) {
+                $reference = '';
+            } elseif ($reference !== '') {
                 $kind = 'order';
             } else {
                 $reference = self::uniqueSerial($messages, $paidActivation ? (string)($state['ai_action_args']['serial_number'] ?? '') : null);
@@ -50,34 +52,66 @@ class SmartiPurchaseReference
         return ['status' => \erLhcoreClassChatEventDispatcher::STOP_WORKFLOW, 'validation_result' => $reference !== '' ? 'valid' : ''];
     }
 
-    private static function uniqueOrder(array $messages)
+    private static function uniqueOrder(array $messages): ?string
     {
-        $reference = '';
-        $given = false;
-        $pattern = 'SD-[0-9]{8}-[A-F0-9]{6}';
+        $sdReference = '';
+        $sdGiven = false;
+        $sdPattern = 'SD-[0-9]{8}-[A-F0-9]{6}';
+        $mpReference = '';
+        $mpConflict = false;
+        $greeting = '(?:(?:здравствуйте|добрый\s+(?:день|вечер)|доброе\s+утро|привет)[\s!,.]+)?';
+        $software = '(?:Diagzone|CanDiag|X-DIAG|X-PRO\s*5|ProDiag|ADS)';
+        $paymentPrefix = '(?:(?:я\s+)?(?:оплатил[аи]?|оплачено|подписка\s+оплачена|подписку\s+оплатил[аи]?)(?:\s+подписку)?(?:\s+' . $software . ')?[\s,.:;]+)?';
+        $mpMarker = '(?:номер\s+заказа|заказ(?:\s*(?:№|#|:))?|order(?:\s*(?:number|#|№|:))?)';
+
         foreach ($messages as $message) {
             // A native LHC quote contains someone else's words.
             if (stripos($message, '[quote') !== false || str_contains($message, '↪️ Пересланное сообщение')) {
                 continue;
             }
             $message = preg_replace('~https?://\S+~iu', '', $message);
-            if (preg_match_all('~(?<![\pL\pN_-])(' . $pattern . ')(?![\pL\pN_-])~iu', $message, $matches)) {
+            if (preg_match_all('~(?<![\pL\pN_-])(' . $sdPattern . ')(?![\pL\pN_-])~iu', $message, $matches)) {
                 foreach ($matches[1] as $match) {
-                    if ($reference !== '' && strcasecmp($reference, $match) !== 0) {
-                        return '';
+                    if ($sdReference !== '' && strcasecmp($sdReference, $match) !== 0) {
+                        return null;
                     }
-                    $reference = $match;
+                    $sdReference = $match;
                 }
             }
             // Recognize an actual supplied order number, not an incidental reference in a URL or prose.
-            $greeting = '(?:(?:здравствуйте|добрый\s+(?:день|вечер)|доброе\s+утро|привет)[\s!,.]+)?';
-            $software = '(?:Diagzone|CanDiag|X-DIAG|X-PRO\s*5|ProDiag|ADS)';
-            $paymentPrefix = '(?:(?:я\s+)?(?:оплатил[аи]?|оплачено|подписка\s+оплачена|подписку\s+оплатил[аи]?)(?:\s+подписку)?(?:\s+' . $software . ')?[\s,.:;]+)?';
-            if (preg_match('~^\s*' . $greeting . $paymentPrefix . '(?:(?:мой\s+)?заказ\s*|номер\s+заказа\s*)?[:#№\s]*' . $pattern . '(?=\s|[.,;!?]|$)~iu', $message)) {
-                $given = true;
+            if (preg_match('~^\s*' . $greeting . $paymentPrefix . '(?:(?:мой\s+)?заказ\s*|номер\s+заказа\s*)?[:#№\s]*' . $sdPattern . '(?=\s|[.,;!?]|$)~iu', $message)) {
+                $sdGiven = true;
+            }
+            // Marketplace order numbers (e.g., Yandex Market 65443149697, Ozon 66630986-0473),
+            // accepted only after an explicit order label and excluding 12-digit serials/phones.
+            if (preg_match_all('~(?<![\pL\pN])' . $mpMarker . '\s*[:#№]?\s*([A-Z0-9][A-Z0-9\-]{5,31})(?![\pL\pN_\-])~iu', $message, $mpMatches)) {
+                foreach ($mpMatches[1] as $candidate) {
+                    if (preg_match('~^' . $sdPattern . '$~iu', $candidate)) {
+                        continue;
+                    }
+                    if (preg_match('~^\d{12}$~', $candidate)) {
+                        continue;
+                    }
+                    if (preg_match('~^[78]\d{10}$~', $candidate)) {
+                        continue;
+                    }
+                    if (strlen(preg_replace('/\D/', '', $candidate)) < 5) {
+                        continue;
+                    }
+                    if (preg_match('/не\s+оплачен/iu', $message)) {
+                        continue;
+                    }
+                    if ($mpReference !== '' && strcasecmp($mpReference, $candidate) !== 0) {
+                        $mpConflict = true;
+                    }
+                    $mpReference = $candidate;
+                }
             }
         }
-        return $given ? $reference : '';
+        if ($sdReference !== '') {
+            return $sdGiven ? $sdReference : '';
+        }
+        return $mpConflict ? null : $mpReference;
     }
 
     // Paid activation requires a match with the current tool call. Ordinary
@@ -105,7 +139,7 @@ class SmartiPurchaseReference
                     }
                     $candidate = $match;
                 }
-                $label = '(?:серийн(?:ый|ого)\s+номер|серийник|номер\s+(?:прибора|адаптера)|s/?n|serial(?:\s+number)?)';
+                $label = '(?:серийн(?:ый|ого)\s+номер|серийник|номер\s+(?:прибора|адаптера)|с\s*/?\s*н\.?|s\.?\s*/?\s*n\.?|serial(?:\s+number)?)';
                 if (preg_match('~\A\s*' . $candidate . '\s*\z~u', $message)
                     || preg_match('~(?<![\pL\pN])' . $label . '\s*[:№#=\-]?\s*' . $candidate . '(?![\pL\pN_-])~iu', $message)
                     || preg_match('~\A\s*(?:Diagzone|CanDiag|X-DIAG|X-PRO\s*5|ProDiag|ADS)(?:\s*[,;:]\s*|\s+)' . $candidate . '\s*\z~iu', $message)) {

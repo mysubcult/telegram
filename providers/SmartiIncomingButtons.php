@@ -9,6 +9,26 @@ use erLhcoreClassModelChat as Chat;
 
 class SmartiIncomingButtons
 {
+    /** @var string[] */
+    private static array $heldLocks = [];
+    private static bool $shutdownRegistered = false;
+
+    public static function releaseLocks(): void
+    {
+        if (empty(self::$heldLocks)) {
+            return;
+        }
+        try {
+            $db = \ezcDbInstance::get();
+            foreach (array_splice(self::$heldLocks, 0) as $lockName) {
+                $stmt = $db->prepare('SELECT RELEASE_LOCK(:lock)');
+                $stmt->execute([':lock' => $lockName]);
+            }
+        } catch (\Throwable $e) {
+            self::$heldLocks = [];
+        }
+    }
+
     public static function filter($params)
     {
         $webhook = $params['webhook'];
@@ -42,8 +62,44 @@ class SmartiIncomingButtons
             return;
         }
 
+        $db = \ezcDbInstance::get();
+
+        // Serialize concurrent consent button clicks (e.g., MAX sending 3-4 parallel
+        // webhook deliveries with the same message id) and swallow duplicates once
+        // pd_consent is already saved in the active chat.
+        if ($parts[1] === substr(md5('2087'), 0, 16)) {
+            $lockName = 'sd_consent_' . md5($webhook->id . ':' . $remoteChat . ':2087');
+            if (!in_array($lockName, self::$heldLocks, true)) {
+                $lockStmt = $db->prepare('SELECT GET_LOCK(:lock, 10)');
+                $lockStmt->execute([':lock' => $lockName]);
+                if ((int)$lockStmt->fetchColumn() === 1) {
+                    self::$heldLocks[] = $lockName;
+                    if (!self::$shutdownRegistered) {
+                        self::$shutdownRegistered = true;
+                        register_shutdown_function([self::class, 'releaseLocks']);
+                    }
+                }
+            }
+            $activeStmt = $db->prepare('SELECT c.chat_variables FROM lh_chat_incoming i
+                JOIN lh_chat c ON c.id = i.chat_id
+                WHERE i.incoming_id = :webhook AND i.chat_external_id = :remote
+                    AND c.gbot_id = 121 AND c.status <> :closed
+                LIMIT 1');
+            $activeStmt->execute([':webhook' => $webhook->id, ':remote' => (string)$remoteChat, ':closed' => Chat::STATUS_CLOSED_CHAT]);
+            $varsJson = $activeStmt->fetchColumn();
+            if ($varsJson !== false && $varsJson !== null) {
+                $vars = json_decode((string)$varsJson, true);
+                if (is_array($vars) && (string)($vars['pd_consent'] ?? '') === '1') {
+                    $params['data']['messages'] = [];
+                    $params['webhook'] = clone $webhook;
+                    $params['webhook']->conditions_array = array_merge($conditions, ['messages' => 'messages', 'message_direct' => false]);
+                    return;
+                }
+            }
+        }
+
         // The incoming record moves to the latest chat; the original visitor ID still identifies earlier chats.
-        $stmt = \ezcDbInstance::get()->prepare('SELECT m.meta_msg FROM lh_msg m
+        $stmt = $db->prepare('SELECT m.meta_msg FROM lh_msg m
             JOIN lh_chat c ON c.id = m.chat_id
             JOIN lh_chat_incoming i ON i.incoming_id = c.iwh_id AND i.chat_external_id = :remote
             LEFT JOIN lh_chat_online_user u ON u.id = c.online_user_id

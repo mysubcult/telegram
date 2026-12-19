@@ -12,10 +12,10 @@ final class SmartiMediaContext
 
     public static function augment(string $raw, $chat, int $cutoff, int $historyLimit): ?array
     {
-        if ((int)$chat->gbot_id !== 121 || (int)$chat->id <= 0 || $cutoff <= 0
-            || !in_array((int)$chat->dep_id, [1, 2, 4, 8, 13, 14, 15], true)
+        if ((int)$chat->gbot_id !== SmartiConfig::botId() || (int)$chat->id <= 0 || $cutoff <= 0
+            || !in_array((int)$chat->dep_id, SmartiConfig::depIds(), true)
             || !in_array((int)$chat->iwh_id, [0, 11, 12], true)
-            || in_array((int)$chat->theme_id, [15, 21, 22], true)
+            || in_array((int)$chat->theme_id, SmartiConfig::excludedThemeIds(), true)
             || (string)($chat->chat_variables_array['pd_consent'] ?? '') !== '1') {
             return null;
         }

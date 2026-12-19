@@ -14,8 +14,10 @@ class SmartiConsent
             unset(self::$clickLabels[$chat]);
         }
         $button = $params['button_payload'] ?? null;
-        if ((int)$chat->gbot_id === 121 && (string)$params['payload'] === '2087'
-            && (string)($button['payload'] ?? '') === '2087' && !empty($button['name']) && empty($button['no_name'])) {
+        $botId = SmartiConfig::botId();
+        $consentId = SmartiConfig::consentTriggerId();
+        if ((int)$chat->gbot_id === $botId && (string)$params['payload'] === $consentId
+            && (string)($button['payload'] ?? '') === $consentId && !empty($button['name']) && empty($button['no_name'])) {
             self::$clickLabels ??= new \WeakMap();
             self::$clickLabels[$chat] = trim($button['name']);
         }

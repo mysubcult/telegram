@@ -1,5 +1,6 @@
 <?php
 
+require_once __DIR__.'/../providers/SmartiConfig.php';
 require_once __DIR__.'/../providers/SmartiHandoff.php';
 
 use LiveHelperChatExtension\lhctelegram\providers\SmartiHandoff;

@@ -41,7 +41,7 @@ class SmartiHandoff
         $vars = $chat->chat_variables_array;
         $summary = '';
         $allowedSoftware = ['Diagzone', 'X-DIAG', 'ProDiag', 'X-PRO5', 'ADS'];
-        if ((int)$chat->gbot_id === 121 && ($vars['sd_summary_ready'] ?? '') === '1' &&
+        if ((int)$chat->gbot_id === SmartiConfig::botId() && ($vars['sd_summary_ready'] ?? '') === '1' &&
             in_array($vars['ai_function_name'] ?? '', ['call_operator', 'call_sales', 'call_service', 'handoff_serial_operator'], true)) {
             $args = $vars['ai_action_args'] ?? [];
             $task = ($vars['sd_activation_task'] ?? '') ?: ($args['task'] ?? '');
@@ -69,7 +69,7 @@ class SmartiHandoff
         }
         // The legacy explicit task button invalidates the old free-text summary.
         // Retain only the structured, allowlisted software from that serial turn.
-        if ($summary === '' && (int)$chat->gbot_id === 121
+        if ($summary === '' && (int)$chat->gbot_id === SmartiConfig::botId()
             && ($vars['sd_summary_ready'] ?? '') === '0'
             && ($vars['ai_function_name'] ?? '') === 'handoff_serial_operator'
             && ($vars['sd_activation_task'] ?? '') === 'test_access') {

@@ -9,8 +9,12 @@ final class MaxDnsRetry
 
     public static function beforeRequest($event)
     {
+        $cfg = SmartiConfig::maxDnsRetry();
+        if (empty($cfg['enabled'])) {
+            return;
+        }
         $method = $event['method'];
-        if ((int)$event['restapi']->id === 85 && ($method['id'] ?? '') === 'temp1767254647970'
+        if ((int)$event['restapi']->id === (int)$cfg['rest_api_id'] && ($method['id'] ?? '') === (string)$cfg['method_id']
             && ($method['method'] ?? '') === 'POST' && empty($method['split_into_parts'])
             && empty($method['polling_n_times']) && !isset($method[self::TRACE])) {
             $event['method'][self::TRACE] = (object)['attempts' => 0, 'customer' => null];
@@ -23,8 +27,9 @@ final class MaxDnsRetry
         if ($trace === null || ++$trace->attempts !== 1) {
             return;
         }
+        $cfg = SmartiConfig::maxDnsRetry();
         $url = parse_url($event['url']);
-        if (($url['scheme'] ?? '') !== 'https' || ($url['host'] ?? '') !== 'platform-api2.max.ru'
+        if (($url['scheme'] ?? '') !== 'https' || ($url['host'] ?? '') !== (string)$cfg['host']
             || ($url['path'] ?? '') !== '/messages') {
             return;
         }
@@ -39,8 +44,9 @@ final class MaxDnsRetry
         $trace = $event['method'][self::TRACE] ?? null;
         $response =& $event['response'];
         // A generic timeout, even with HTTP 0, may follow a successful delivery.
+        $cfg = SmartiConfig::maxDnsRetry();
         if ($trace === null || $trace->attempts !== 1 || $trace->customer === null
-            || (int)$event['restapi']->id !== 85 || (int)($response['http_code'] ?? -1) !== 0
+            || (int)$event['restapi']->id !== (int)$cfg['rest_api_id'] || (int)($response['http_code'] ?? -1) !== 0
             || (string)($response['content_raw'] ?? '') !== ''
             || !preg_match('/\AResolving timed out after [0-9]+ milliseconds\z/', (string)($response['http_error'] ?? ''))) {
             return;

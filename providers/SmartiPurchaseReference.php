@@ -20,7 +20,7 @@ class SmartiPurchaseReference
             && (($state['sd_activation_task'] ?? '') ?: ($state['ai_action_args']['task'] ?? '')) === 'activation_after_payment';
         $support = ($state['sd_order_return'] ?? '') === 'support'
             && ($state['ai_function_name'] ?? '') === 'call_operator';
-        if ((int)$chat->gbot_id === 121 && (int)$chat->status === \erLhcoreClassModelChat::STATUS_BOT_CHAT
+        if ((int)$chat->gbot_id === SmartiConfig::botId() && (int)$chat->status === \erLhcoreClassModelChat::STATUS_BOT_CHAT
             && (string)($state['pd_consent'] ?? '') === '1' && (string)($state['sd_order_pending'] ?? '') === '1'
             && ($paidActivation || $support)) {
             $cutoff = (int)$chat->last_msg_id;

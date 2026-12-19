@@ -24,7 +24,7 @@ final class SmartiRest
 
     public static function beforeRequest($event)
     {
-        if ((int)$event['restapi']->id !== 104) {
+        if ((int)$event['restapi']->id !== SmartiConfig::restApiId()) {
             return;
         }
         // The method is a request-local copy. Its trace is shared with makeRequest.
@@ -66,7 +66,7 @@ final class SmartiRest
 
     public static function afterRequest($event)
     {
-        if ((int)$event['restapi']->id !== 104) {
+        if ((int)$event['restapi']->id !== SmartiConfig::restApiId()) {
             return;
         }
         $response =& $event['response'];
@@ -104,7 +104,7 @@ final class SmartiRest
             'temp1707815934109' => 'main', 'followupMethod1' => 'followup', default => 'other',
         };
         syslog(LOG_INFO, 'smarti-rest ' . json_encode([
-            'api' => 104,
+            'api' => SmartiConfig::restApiId(),
             'method' => $method,
             'source_trigger' => is_numeric($trace->source) ? (int)$trace->source : null,
             'target_trigger' => is_numeric($target) ? (int)$target : null,

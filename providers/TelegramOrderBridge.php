@@ -5,7 +5,6 @@ namespace LiveHelperChatExtension\lhctelegram\providers;
 /** A narrow branch of the existing, secret-token protected operator webhook. */
 class TelegramOrderBridge
 {
-    private const ENDPOINT = 'http://127.0.0.1:3000/api/telegram/orders';
     private const PROMPT_PREFIX = 'Заказ СМАРТДИАГ · ';
 
     /** Null leaves the update to LHC's normal Longman handlers. */
@@ -70,7 +69,7 @@ class TelegramOrderBridge
         $ts = (string)time();
         $sig = hash_hmac('sha256', "order-bridge-v1\n" . $ts . "\n" . $raw, $bot->bot_api);
         try {
-            $response = (new \GuzzleHttp\Client())->post(self::ENDPOINT, [
+            $response = (new \GuzzleHttp\Client())->post(SmartiConfig::orderBridgeEndpoint(), [
                 'headers' => ['Content-Type' => 'application/json', 'X-Order-Time' => $ts, 'X-Order-Signature' => $sig],
                 'body' => $raw, 'http_errors' => false, 'allow_redirects' => false, 'proxy' => '',
                 'connect_timeout' => 2, 'timeout' => 45,

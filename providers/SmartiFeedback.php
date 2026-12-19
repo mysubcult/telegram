@@ -56,10 +56,10 @@ class SmartiFeedback
     private static function scope($chat): bool
     {
         // Department 4 is LHC's dedicated synthetic-test department.
-        return in_array((int)$chat->dep_id, [1, 2, 4, 8, 13, 14, 15], true)
+        return in_array((int)$chat->dep_id, SmartiConfig::depIds(), true)
             && in_array((int)$chat->iwh_id, [0, 11, 12], true)
-            && !in_array((int)$chat->theme_id, [15, 21, 22], true)
-            && in_array((int)$chat->gbot_id, [0, 121], true);
+            && !in_array((int)$chat->theme_id, SmartiConfig::excludedThemeIds(), true)
+            && in_array((int)$chat->gbot_id, [0, SmartiConfig::botId()], true);
     }
 
     private static function available($chat, array $vars): bool
@@ -131,7 +131,8 @@ class SmartiFeedback
         }
         if (self::$templates === null) {
             self::$templates = [];
-            $stmt = \ezcDbInstance::get()->query('SELECT t.actions FROM lh_generic_bot_trigger t JOIN lh_generic_bot_group g ON g.id=t.group_id WHERE g.bot_id=121');
+            $stmt = \ezcDbInstance::get()->prepare('SELECT t.actions FROM lh_generic_bot_trigger t JOIN lh_generic_bot_group g ON g.id=t.group_id WHERE g.bot_id=?');
+            $stmt->execute([SmartiConfig::botId()]);
             foreach ($stmt->fetchAll(\PDO::FETCH_COLUMN) as $actions) {
                 foreach (json_decode($actions ?: '[]', true) ?: [] as $action) {
                     if (($action['type'] ?? '') !== 'text') {
@@ -237,7 +238,7 @@ class SmartiFeedback
     private static function claimInvite($chat, array &$vars, int $now): string
     {
         if (!empty($vars['sd_feedback']) || !self::available($chat, $vars)
-            || ((int)$chat->status === 5 && (int)$chat->gbot_id !== 121)) {
+            || ((int)$chat->status === 5 && (int)$chat->gbot_id !== SmartiConfig::botId())) {
             return 'continue';
         }
         $msgs = self::messages($chat);

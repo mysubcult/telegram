@@ -1786,7 +1786,7 @@ class TelegramLiveHelperChatOperator {
     public static function triggerClicked($params)
     {
         $chat = $params['chat'];
-        if ((string)($params['payload'] ?? '') === '2087' && (int)$chat->gbot_id === 121 && (int)$chat->iwh_id === 0
+        if ((string)($params['payload'] ?? '') === SmartiConfig::consentTriggerId() && (int)$chat->gbot_id === SmartiConfig::botId() && (int)$chat->iwh_id === 0
             && \erLhcoreClassModule::getModuleName() === 'genericbot' && \erLhcoreClassModule::getCurrentView() === 'buttonclicked') {
             // buttonclicked finishes FastCGI and exits before LHC's normal finish-request callbacks.
             $chatId = (int)$chat->id;

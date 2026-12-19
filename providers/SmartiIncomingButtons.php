@@ -67,8 +67,10 @@ class SmartiIncomingButtons
         // Serialize concurrent consent button clicks (e.g., MAX sending 3-4 parallel
         // webhook deliveries with the same message id) and swallow duplicates once
         // pd_consent is already saved in the active chat.
-        if ($parts[1] === substr(md5('2087'), 0, 16)) {
-            $lockName = 'sd_consent_' . md5($webhook->id . ':' . $remoteChat . ':2087');
+        $botId = SmartiConfig::botId();
+        $consentId = SmartiConfig::consentTriggerId();
+        if ($parts[1] === substr(md5($consentId), 0, 16)) {
+            $lockName = 'sd_consent_' . md5($webhook->id . ':' . $remoteChat . ':' . $consentId);
             if (!in_array($lockName, self::$heldLocks, true)) {
                 $lockStmt = $db->prepare('SELECT GET_LOCK(:lock, 10)');
                 $lockStmt->execute([':lock' => $lockName]);
@@ -83,9 +85,9 @@ class SmartiIncomingButtons
             $activeStmt = $db->prepare('SELECT c.chat_variables FROM lh_chat_incoming i
                 JOIN lh_chat c ON c.id = i.chat_id
                 WHERE i.incoming_id = :webhook AND i.chat_external_id = :remote
-                    AND c.gbot_id = 121 AND c.status <> :closed
+                    AND c.gbot_id = :bot AND c.status <> :closed
                 LIMIT 1');
-            $activeStmt->execute([':webhook' => $webhook->id, ':remote' => (string)$remoteChat, ':closed' => Chat::STATUS_CLOSED_CHAT]);
+            $activeStmt->execute([':webhook' => $webhook->id, ':remote' => (string)$remoteChat, ':bot' => $botId, ':closed' => Chat::STATUS_CLOSED_CHAT]);
             $varsJson = $activeStmt->fetchColumn();
             if ($varsJson !== false && $varsJson !== null) {
                 $vars = json_decode((string)$varsJson, true);
@@ -103,9 +105,9 @@ class SmartiIncomingButtons
             JOIN lh_chat c ON c.id = m.chat_id
             JOIN lh_chat_incoming i ON i.incoming_id = c.iwh_id AND i.chat_external_id = :remote
             LEFT JOIN lh_chat_online_user u ON u.id = c.online_user_id
-            WHERE m.id = :msg AND m.user_id = -2 AND c.iwh_id = :webhook AND c.gbot_id = 121 AND c.status = :closed
+            WHERE m.id = :msg AND m.user_id = -2 AND c.iwh_id = :webhook AND c.gbot_id = :bot AND c.status = :closed
                 AND (i.chat_id = c.id OR u.vid = MD5(CONCAT(i.incoming_id, \'_\', i.chat_external_id)))');
-        $stmt->execute([':remote' => (string)$remoteChat, ':msg' => $parts[3], ':webhook' => $webhook->id, ':closed' => Chat::STATUS_CLOSED_CHAT]);
+        $stmt->execute([':remote' => (string)$remoteChat, ':msg' => $parts[3], ':webhook' => $webhook->id, ':bot' => $botId, ':closed' => Chat::STATUS_CLOSED_CHAT]);
         $meta = json_decode((string)$stmt->fetchColumn(), true);
         if (!isset($meta['content']['quick_replies']) || (string)($meta['iwh_msg_id'] ?? '') !== (string)$remoteMessage
             || Workflow::getClickPayload($meta, $parts[1], ['payload_hash' => $parts[2]]) !== null) {

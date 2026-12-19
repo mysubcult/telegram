@@ -27,14 +27,19 @@ foreach (['lh_msg', 'lh_chat_incoming', 'lhc_telegram_chat', 'lhc_telegram_bot',
     $db->exec(str_replace('CREATE TABLE', 'CREATE TEMPORARY TABLE', preg_replace('/ AUTO_INCREMENT=\d+/', '', $schema)));
 }
 $db->exec('CREATE TEMPORARY TABLE lh_chat (id INT PRIMARY KEY, online_user_id INT, iwh_id INT)');
-$db->exec('CREATE TEMPORARY TABLE lh_chat_online_user (id INT PRIMARY KEY, vid CHAR(32))');
+$db->exec('CREATE TEMPORARY TABLE lh_chat_online_user (id INT PRIMARY KEY, vid VARCHAR(50))');
 $db->exec('CREATE TEMPORARY TABLE lh_chat_archive_range (id INT, first_id INT)');
 $db->exec('CREATE TEMPORARY TABLE lh_chat_archive_91 LIKE lh_chat');
 $db->exec('CREATE TEMPORARY TABLE lh_chat_archive_msg_91 LIKE lh_msg');
 $db->exec('INSERT INTO lh_chat_archive_range VALUES (91,10)');
 $db->exec('INSERT INTO lh_chat_archive_91 VALUES (10,1,11)');
 $db->exec('INSERT INTO lh_chat VALUES (20,1,11),(21,2,12),(22,3,11),(23,1,12),(30,1,11),(31,2,12)');
-$db->exec("INSERT INTO lh_chat_online_user VALUES (1,MD5('11_peer')),(2,MD5('12_peer')),(3,MD5('11_elsewhere'))");
+$signedVid11 = erLhcoreClassChatWebhookIncoming::getOnlineVisitorVid(11, 'peer');
+checkHistory(strlen($signedVid11) === 40, 'signed vid length check');
+$insertVid = $db->prepare('INSERT INTO lh_chat_online_user VALUES (?, ?)');
+$insertVid->execute([1, $signedVid11]);
+$insertVid->execute([2, md5('12_peer')]);
+$insertVid->execute([3, md5('11_elsewhere')]);
 $db->exec("INSERT INTO lh_chat_incoming (chat_id,incoming_id,chat_external_id,utime,payload) VALUES (30,11,'peer',0,'{}'),(31,12,'peer',0,'{}')");
 
 $bot = new erLhcoreClassModelTelegramBot();
@@ -95,6 +100,10 @@ checkHistory(History::find(31, $max, 'mid.case') === null, 'case-sensitive exter
 checkHistory(History::find(31, $topic, 'mid.Case') === null, 'wrong topic');
 checkHistory(History::find(30, array_merge($topic,['bot_id'=>2]), '71') === null, 'wrong operator bot');
 checkHistory(History::find(30, array_merge($topic,['group_chat_id'=>'-100124']), '71') === null, 'wrong operator group');
+$db->exec("UPDATE lh_chat_online_user SET vid = 'mismatched_vid_value' WHERE id = 1");
+checkHistory(History::find(30, $topic, '71') === null, 'mismatched online visitor vid rejected');
+$updateVid = $db->prepare('UPDATE lh_chat_online_user SET vid = ? WHERE id = 1');
+$updateVid->execute([$signedVid11]);
 
 $chat = new erLhcoreClassModelChat();
 $chat->id = 30;

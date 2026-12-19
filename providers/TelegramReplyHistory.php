@@ -16,18 +16,19 @@ class TelegramReplyHistory
         try {
             $db = \ezcDbInstance::get();
             // LHC moves the incoming-chat row to the new session. Its online visitor keeps the
-            // exact webhook + external chat identity, including after older chats are archived.
-            $scope = $db->prepare("SELECT c.online_user_id, c.iwh_id, t.tchat_id
+            // exact webhook + external chat identity (signed HMAC vid or legacy md5), including after older chats are archived.
+            $scope = $db->prepare("SELECT c.online_user_id, c.iwh_id, i.chat_external_id, o.vid, t.tchat_id
                 FROM lh_chat c
                 JOIN lh_chat_incoming i ON i.chat_id = c.id AND i.incoming_id = c.iwh_id
-                JOIN lh_chat_online_user o ON o.id = c.online_user_id AND o.vid = MD5(CONCAT(i.incoming_id, '_', i.chat_external_id))
+                JOIN lh_chat_online_user o ON o.id = c.online_user_id
                 JOIN lhc_telegram_chat t ON t.chat_id_internal = -c.online_user_id AND t.type = 1
                 JOIN lhc_telegram_bot b ON b.id = t.bot_id AND b.bot_client = 1
                 WHERE c.id = ? AND c.online_user_id > 0 AND i.chat_external_id <> ''
                     AND b.id = ? AND b.group_chat_id = ? LIMIT 2");
             $scope->execute([(int)$chatId, (int)$topic['bot_id'], (string)$topic['group_chat_id']]);
             $peer = $scope->fetch(\PDO::FETCH_ASSOC);
-            if (!$peer || (int)$peer['tchat_id'] !== $thread || $scope->fetch()) {
+            if (!$peer || (int)$peer['tchat_id'] !== $thread || $scope->fetch()
+                || !self::matchesIncomingVid($peer['vid'] ?? '', (int)$peer['iwh_id'], (string)$peer['chat_external_id'])) {
                 return null;
             }
 
@@ -80,6 +81,23 @@ class TelegramReplyHistory
             TelegramLiveHelperChatOperator::logTopicError('Historical reply lookup failed: ' . $error->getCode(), (int)$chatId);
             return null;
         }
+    }
+
+    private static function matchesIncomingVid($vid, int $incomingId, string $chatExternalId): bool
+    {
+        if (!is_string($vid) || $vid === '') {
+            return false;
+        }
+        $legacy = method_exists(\erLhcoreClassChatWebhookIncoming::class, 'getLegacyOnlineVisitorVid')
+            ? \erLhcoreClassChatWebhookIncoming::getLegacyOnlineVisitorVid($incomingId, $chatExternalId)
+            : md5($incomingId . '_' . $chatExternalId);
+        if (hash_equals($legacy, $vid)) {
+            return true;
+        }
+        if (method_exists(\erLhcoreClassChatWebhookIncoming::class, 'getOnlineVisitorVid')) {
+            return hash_equals(\erLhcoreClassChatWebhookIncoming::getOnlineVisitorVid($incomingId, $chatExternalId), $vid);
+        }
+        return false;
     }
 
     private static function mappedTarget($msg, $namespace, $thread, $externalId, $topicMessageId)

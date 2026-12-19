@@ -59,7 +59,35 @@ function fixtureData($id,$callback,$mid,$remote) {
         'message'=>['recipient'=>['chat_id'=>$remote],'body'=>['mid'=>$mid]]];
 }
 
+function applyMatchingHeaderCond($wh): array {
+    $added = [];
+    $cond = (string)($wh->conditions_array['header_cond'] ?? '');
+    if ($cond === '') {
+        return $added;
+    }
+    foreach (explode('||', $cond) as $pair) {
+        if (strpos($pair, '!=') !== false || strpos($pair, '=') === false) {
+            continue;
+        }
+        [$name, $value] = explode('=', $pair, 2);
+        $key = 'HTTP_' . strtoupper(str_replace('-', '_', trim($name)));
+        $added[$key] = array_key_exists($key, $_SERVER) ? $_SERVER[$key] : null;
+        $_SERVER[$key] = $value;
+    }
+    return $added;
+}
+function restoreServerKeys(array $saved): void {
+    foreach ($saved as $key => $value) {
+        if ($value === null) {
+            unset($_SERVER[$key]);
+        } else {
+            $_SERVER[$key] = $value;
+        }
+    }
+}
+
 foreach ($webhooks as $id=>$wh) {
+    $savedHeaders = applyMatchingHeaderCond($wh);
     $remote = 80000+$id;
     $mid = $id === 11 ? 123 : 'mid.fixture';
     $label = 'Consent';
@@ -72,13 +100,17 @@ foreach ($webhooks as $id=>$wh) {
     $chat->chat_variables='{"pd_consent":"0"}';
     $chat->saveThis();
     $visitor = new erLhcoreClassModelChatOnlineUser();
-    $visitor->vid = md5($id.'_'.$remote);
+    $legacyVid = md5($id.'_'.$remote);
+    $signedVid = erLhcoreClassChatWebhookIncoming::getOnlineVisitorVid($id, (string)$remote);
+    ensureButton(strlen($signedVid) === 40, 'Signed vid must be 40 chars');
+    // Cover signed vid for Telegram and legacy md5 vid for MAX first, then verify the other format too.
+    $visitor->vid = $id === 11 ? $signedVid : $legacyVid;
     $visitor->saveThis();
     $chat->online_user_id = $visitor->id;
     $chat->updateThis(['update'=>['online_user_id']]);
     // Cover direct lookup and historical cards whose visitor now has a different latest chat.
     $db->prepare('INSERT INTO lh_chat_incoming(chat_id,incoming_id,chat_external_id,payload,utime)
-        VALUES (?,?,?,"{}",0)')->execute([$id === 11 ? $chat->id : 999999,$id,$remote]);
+        VALUES (?,?,?,"{}",0)')->execute([999999,$id,$remote]);
     $msg = new erLhcoreClassModelmsg();
     $msg->user_id=-2;
     $msg->chat_id=$chat->id;
@@ -96,6 +128,17 @@ foreach ($webhooks as $id=>$wh) {
     erLhcoreClassChatWebhookIncoming::processEvent($filtered,$data);
     ensureButton(erLhcoreClassChatWebhookIncoming::$chatInstance === null && fixtureState($db) === $before,
         'Stale callback created a chat, sent a message, or changed stored consent/history');
+
+    // Also verify the alternate vid format (legacy for TG, signed for MAX) and reject mismatched vid.
+    $altVid = $id === 11 ? $legacyVid : $signedVid;
+    $updVid = $db->prepare('UPDATE lh_chat_online_user SET vid = ? WHERE id = ?');
+    $updVid->execute([$altVid, $visitor->id]);
+    [$altFiltered, $altData] = fixtureDispatch($wh, $old);
+    ensureButton($altFiltered !== $wh && empty($wh->conditions_array['messages']) && $altData['messages'] === [],
+        'Stale callback not consumed locally for alternate vid format');
+    $updVid->execute(['mismatched_vid_value', $visitor->id]);
+    unchangedButton($wh, $old, 'Mismatched vid must not swallow historical callback');
+    $updVid->execute([$id === 11 ? $signedVid : $legacyVid, $visitor->id]);
 
     unchangedButton($wh, fixtureData($id,$stale,$mid,$remote+1), 'Different remote chat affected');
     unchangedButton($wh, fixtureData($id,$stale,'other-mid',$remote), 'Different remote message affected');
@@ -148,5 +191,6 @@ foreach ($webhooks as $id=>$wh) {
     $openChat->updateThis(['update' => ['chat_variables']]);
     unchangedButton($wh, $consentClick, 'Consent click blocked while pd_consent=0 in active chat');
     SmartiIncomingButtons::releaseLocks();
+    restoreServerKeys($savedHeaders);
 }
 echo "OK — stale Telegram/MAX callbacks preserved chat, consent and history; valid consent, duplicate active consent and unrelated inputs passed\n";

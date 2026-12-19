@@ -100,14 +100,28 @@ class SmartiIncomingButtons
             }
         }
 
-        // The incoming record moves to the latest chat; the original visitor ID still identifies earlier chats.
+        // The incoming record moves to the latest chat; the original visitor ID (signed HMAC vid or legacy md5) still identifies earlier chats.
+        $vidLegacy = method_exists(Incoming::class, 'getLegacyOnlineVisitorVid')
+            ? Incoming::getLegacyOnlineVisitorVid($webhook->id, (string)$remoteChat)
+            : md5($webhook->id . '_' . (string)$remoteChat);
+        $vidSigned = method_exists(Incoming::class, 'getOnlineVisitorVid')
+            ? Incoming::getOnlineVisitorVid($webhook->id, (string)$remoteChat)
+            : $vidLegacy;
         $stmt = $db->prepare('SELECT m.meta_msg FROM lh_msg m
             JOIN lh_chat c ON c.id = m.chat_id
             JOIN lh_chat_incoming i ON i.incoming_id = c.iwh_id AND i.chat_external_id = :remote
             LEFT JOIN lh_chat_online_user u ON u.id = c.online_user_id
             WHERE m.id = :msg AND m.user_id = -2 AND c.iwh_id = :webhook AND c.gbot_id = :bot AND c.status = :closed
-                AND (i.chat_id = c.id OR u.vid = MD5(CONCAT(i.incoming_id, \'_\', i.chat_external_id)))');
-        $stmt->execute([':remote' => (string)$remoteChat, ':msg' => $parts[3], ':webhook' => $webhook->id, ':bot' => $botId, ':closed' => Chat::STATUS_CLOSED_CHAT]);
+                AND (i.chat_id = c.id OR u.vid IN (:vid_signed, :vid_legacy))');
+        $stmt->execute([
+            ':remote' => (string)$remoteChat,
+            ':msg' => $parts[3],
+            ':webhook' => $webhook->id,
+            ':bot' => $botId,
+            ':closed' => Chat::STATUS_CLOSED_CHAT,
+            ':vid_signed' => $vidSigned,
+            ':vid_legacy' => $vidLegacy,
+        ]);
         $meta = json_decode((string)$stmt->fetchColumn(), true);
         if (!isset($meta['content']['quick_replies']) || (string)($meta['iwh_msg_id'] ?? '') !== (string)$remoteMessage
             || Workflow::getClickPayload($meta, $parts[1], ['payload_hash' => $parts[2]]) !== null) {

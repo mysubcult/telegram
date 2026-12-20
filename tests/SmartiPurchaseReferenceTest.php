@@ -241,6 +241,44 @@ try {
         $snRes = erLhcoreClassGenericBotActionConditions::process($snChat, $actions['priorVisitorOrder'], $intake, ['chat' => $snChat, 'msg' => $snMsg])['trigger_id'] ?? null;
         checkVisitorOrder((int)$snRes === (int)$helper->id && $snChat->smarti_visitor_order === '988431153336' && $snChat->smarti_visitor_purchase_kind === 'serial', 'Serial abbreviation not recognized: ' . $abbrText);
     }
+    // Multiline Ozon order + standalone serial (case #27862)
+    $ozMultiChat = new erLhcoreClassModelChat();
+    $ozMultiChat->gbot_id = 121;
+    $ozMultiChat->dep_id = 4;
+    $ozMultiChat->status = erLhcoreClassModelChat::STATUS_BOT_CHAT;
+    $ozMultiChat->nick = 'Synthetic Ozon multiline';
+    $ozMultiChat->hash = sha1(random_bytes(24));
+    $ozMultiChat->time = time();
+    $ozMultiChat->chat_variables = json_encode(array_replace($mpState, [
+        'ai_action_args' => ['task' => 'activation_after_payment', 'serial_number' => '988431137679', 'summary' => 'Активация.']
+    ]));
+    $ozMultiChat->saveThis();
+    $ozMultiMsg = new erLhcoreClassModelmsg();
+    $ozMultiMsg->chat_id = $ozMultiChat->id;
+    $ozMultiMsg->user_id = 0;
+    $ozMultiMsg->time = time();
+    $ozMultiMsg->msg = "988431137679\n41690325-0565-1\nOzon";
+    $ozMultiMsg->saveThis();
+    $ozMultiRes = erLhcoreClassGenericBotActionConditions::process($ozMultiChat, $actions['priorVisitorOrder'], $intake, ['chat' => $ozMultiChat, 'msg' => $ozMultiMsg])['trigger_id'] ?? null;
+    checkVisitorOrder((int)$ozMultiRes === (int)$helper->id && $ozMultiChat->smarti_visitor_order === '41690325-0565-1' && $ozMultiChat->smarti_visitor_purchase_kind === 'order', 'Multiline Ozon order not recognized');
+    // Negative: "не оплачен" blocks multiline Ozon order
+    $ozUnpaidMsg = new erLhcoreClassModelmsg();
+    $ozUnpaidMsg->chat_id = $ozMultiChat->id;
+    $ozUnpaidMsg->user_id = 0;
+    $ozUnpaidMsg->time = time();
+    $ozUnpaidMsg->msg = "41690325-0565-2 Ozon не оплачен";
+    $ozUnpaidMsg->saveThis();
+    $ozUnpaidRes = erLhcoreClassGenericBotActionConditions::process($ozMultiChat, $actions['priorVisitorOrder'], $intake, ['chat' => $ozMultiChat, 'msg' => $ozUnpaidMsg])['trigger_id'] ?? null;
+    checkVisitorOrder((int)$ozUnpaidRes === (int)$helper->id && $ozMultiChat->smarti_visitor_order === '41690325-0565-1', 'Unpaid Ozon mention must not override valid order');
+    // Negative: conflicting Ozon orders block auto-reuse
+    $ozConflictMsg = new erLhcoreClassModelmsg();
+    $ozConflictMsg->chat_id = $ozMultiChat->id;
+    $ozConflictMsg->user_id = 0;
+    $ozConflictMsg->time = time();
+    $ozConflictMsg->msg = "41690325-0565-9\nOzon";
+    $ozConflictMsg->saveThis();
+    $ozConflictRes = erLhcoreClassGenericBotActionConditions::process($ozMultiChat, $actions['priorVisitorOrder'], $intake, ['chat' => $ozMultiChat, 'msg' => $ozConflictMsg])['trigger_id'] ?? null;
+    checkVisitorOrder(!$ozConflictRes, 'Conflicting multiline Ozon orders must return empty');
     echo "Smarti visitor order checks passed.\n";
 } finally {
     $db->rollback();

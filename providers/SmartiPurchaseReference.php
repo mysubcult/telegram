@@ -83,7 +83,7 @@ class SmartiPurchaseReference
                 $sdGiven = true;
             }
             // Marketplace order numbers (e.g., Yandex Market 65443149697, Ozon 66630986-0473),
-            // accepted only after an explicit order label and excluding 12-digit serials/phones.
+            // accepted after an explicit order label, excluding 12-digit serials/phones.
             if (preg_match_all('~(?<![\pL\pN])' . $mpMarker . '\s*[:#№]?\s*([A-Z0-9][A-Z0-9\-]{5,31})(?![\pL\pN_\-])~iu', $message, $mpMatches)) {
                 foreach ($mpMatches[1] as $candidate) {
                     if (preg_match('~^' . $sdPattern . '$~iu', $candidate)) {
@@ -101,6 +101,15 @@ class SmartiPurchaseReference
                     if (preg_match('/не\s+оплачен/iu', $message)) {
                         continue;
                     }
+                    if ($mpReference !== '' && strcasecmp($mpReference, $candidate) !== 0) {
+                        $mpConflict = true;
+                    }
+                    $mpReference = $candidate;
+                }
+            } elseif (preg_match('/\b(?:ozon|озон)\b/iu', $message)
+                && !preg_match('/не\s+оплачен/iu', $message)
+                && preg_match_all('~(?<![\pL\pN_-])(\d{6,10}-\d{4}(?:-\d{1,3})?)(?![\pL\pN_-])~u', $message, $ozonMatches)) {
+                foreach ($ozonMatches[1] as $candidate) {
                     if ($mpReference !== '' && strcasecmp($mpReference, $candidate) !== 0) {
                         $mpConflict = true;
                     }
@@ -141,6 +150,7 @@ class SmartiPurchaseReference
                 }
                 $label = '(?:серийн(?:ый|ого)\s+номер|серийник|номер\s+(?:прибора|адаптера)|с\s*/?\s*н\.?|s\.?\s*/?\s*n\.?|serial(?:\s+number)?)';
                 if (preg_match('~\A\s*' . $candidate . '\s*\z~u', $message)
+                    || preg_match('~(?:\A|\R)\s*' . $candidate . '\s*(?:\R|\z)~u', $message)
                     || preg_match('~(?<![\pL\pN])' . $label . '\s*[:№#=\-]?\s*' . $candidate . '(?![\pL\pN_-])~iu', $message)
                     || preg_match('~\A\s*(?:Diagzone|CanDiag|X-DIAG|X-PRO\s*5|ProDiag|ADS)(?:\s*[,;:]\s*|\s+)' . $candidate . '\s*\z~iu', $message)) {
                     $given = true;

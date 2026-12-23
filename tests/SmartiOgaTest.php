@@ -43,7 +43,7 @@ try {
     file_put_contents($path, $bytes);
     $triggers = [];
     $steps = [];
-    foreach ([2033, 2034, 2035, 2069, 2086, 2087, 2090, 2164] as $id) {
+    foreach ([2033, 2034, 2035, 2069, 2086, 2087, 2089, 2090, 2164] as $id) {
         $triggers[$id] = erLhcoreClassModelGenericBotTrigger::fetch($id);
         $steps[$id] = array_column($triggers[$id]->actions_front, null, '_id');
     }
@@ -93,9 +93,24 @@ try {
             expectOga($restTrigger === 2069, 'Media branch missed its normal REST trigger');
         } else {
             expectOga($gate === 2086 && $route(2086, 'pdReqFile') === 2164, 'Pre-consent OGA missed local storage');
-            expectOga(array_column($steps[2164], 'type') === ['text','command'], 'Pre-consent file trigger acquired an external action');
+            expectOga(array_column($steps[2164], 'type') === ['text','command','conditions'], 'Pre-consent file trigger acquired an external action');
             erLhcoreClassGenericBotActionText::process($chat, $steps[2164]['pdFileInput'], $triggers[2164], $params);
             erLhcoreClassGenericBotActionCommand::process($chat, $steps[2164]['pdFileQ'], $triggers[2164], $params);
+            // A saved file can only lead to the local consent reminder until the visitor agrees.
+            expectOga($route(2164, 'pdFileReminder') === 2089, 'Saved file missed the consent reminder');
+            expectOga(empty($steps[2164]['pdFileReminder']['content']['attr_options']['callback_unmatch']), 'Unsafe fallback for a pre-consent file');
+            expectOga(array_column($steps[2089], 'type') === ['command', 'conditions', 'conditions', 'conditions', 'command', 'text'], 'Unexpected reminder action');
+            foreach ($steps[2089] as $step) {
+                $content = $step['content'];
+                if ($step['type'] === 'command') {
+                    expectOga($content['command'] === 'chatvariable', 'Unexpected reminder command');
+                } elseif ($step['type'] === 'conditions') {
+                    $options = $content['attr_options'];
+                    expectOga(empty($options['callback_match']) && empty($options['callback_unmatch']), 'Unexpected reminder callback');
+                } else {
+                    expectOga(!empty($content['attr_options']['ignore_rest_api']), 'Reminder must stay out of REST history');
+                }
+            }
             expectOga($route(2090, 'pdQNext') === 0, 'Pending OGA reached REST before consent');
             erLhcoreClassGenericBotActionCommand::process($chat, $steps[2087]['pdAgreeSet'], $triggers[2087], $params);
             expectOga($route(2087, 'pdAgreeQ') === 2090, 'Granting consent lost the saved file');

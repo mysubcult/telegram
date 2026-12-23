@@ -14,5 +14,11 @@ assert(Bridge::identify(['callback_query'=>$cb],-123,42)['actor']===2);
 assert(Bridge::identify(['callback_query'=>['data'=>'ord:1']+$cb],-123,42)===[]);
 assert(Bridge::identify(['callback_query'=>$cb],-123,0)===[]);
 assert(Bridge::identify(['callback_query'=>$cb],-123,99)===[]);
+assert(Bridge::identify(['message'=>['text'=>'/newpost']+$m],-123,42)['text']==='/newpost');
+foreach (['su:new','su:attach:abc','su:publish:abc','su:discard:abc'] as $action) {
+    $event = ['callback_query'=>['data'=>$action]+$cb];
+    assert(Bridge::identify($event,-123,42)['action']===$action);
+    assert(Bridge::identify($event,-123,99)===[]);
+}
 assert(!Bridge::handle((object)['id'=>1,'bot_client'=>1,'webhook_set'=>1]));
 echo "OK\n";

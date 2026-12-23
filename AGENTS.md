@@ -113,3 +113,9 @@ the bridge signs the exact body and timestamp using the bot credential. The shop
 numeric order-operator allowlist, current order topic, original card and action. Order commands in other
 topics fall through to LHC. Keep the customer bot's incoming webhook and Telegram polling configuration
 unchanged. After deploying the bridge, clear the LHC module cache as described above.
+
+## Обновления сайта
+
+После проверки секрета вебхука бота 1 TelegramUpdatesBridge направляет только события отдельной темы «Обновления сайта» в локальный smartdiag-updates-editor.socket. ID хранится в /var/lib/smartdiag-updates/topic. Другие темы, заказы, почта, посетители и прочие боты не участвуют. Личный кабинет не нужен. Редактор /root/smarti-ai/update_editor.py проверяет роль участника при каждом действии. Панель в закреплённом сообщении или /updates в этой теме. Проверки — php -d zend.assertions=1 -d assert.exception=1 tests/TelegramUpdatesBridgeTest.php и python3 /root/smarti-ai/test_updates.py.
+
+После изменений modules/lhtelegram/callback.php обязательно очищать modulecompile командой из Working rules. Старый скомпилированный модуль отправит незнакомый callback в общий обработчик с личным сообщением «Chat accepted». В текущем модуле префикс su: зарезервирован, даже просроченные кнопки не должны попадать в команды чатов. Алиас /update работает в той же теме. Проверять реальный вход события по журналу smartdiag-updates-editor@*.service без публикации тестовых данных и содержимого сообщений.

@@ -96,3 +96,73 @@ foreach ([[121, '2087', true], [121, '3000', false], [122, '2087', false]] as [$
 }
 
 echo "PASS: real consent clicks stay visible, only the resolved Smarti consent label is excluded from REST history before trigger completion\n";
+
+// Prior consent inheritance (checkPriorConsent)
+$ou = 987654321;
+$prev = new erLhcoreClassModelChat();
+$prev->nick = 'Returning visitor';
+$prev->time = time() - 600;
+$prev->gbot_id = 121;
+$prev->dep_id = 13;
+$prev->iwh_id = 11;
+$prev->online_user_id = $ou;
+$prev->status = erLhcoreClassModelChat::STATUS_CLOSED_CHAT;
+$prev->hash = sha1(random_bytes(20));
+$prev->chat_variables = json_encode(['pd_consent' => '1', 'pd_consent_doc' => \LiveHelperChatExtension\lhctelegram\providers\SmartiConsent::CURRENT_CONSENT_DOC], JSON_UNESCAPED_UNICODE);
+$prev->saveThis();
+
+$next = new erLhcoreClassModelChat();
+$next->nick = 'Returning visitor';
+$next->time = time();
+$next->gbot_id = 121;
+$next->dep_id = 13;
+$next->iwh_id = 11;
+$next->online_user_id = $ou;
+$next->status = erLhcoreClassModelChat::STATUS_BOT_CHAT;
+$next->hash = sha1(random_bytes(20));
+$next->chat_variables = '{}';
+$next->saveThis();
+
+$r = \LiveHelperChatExtension\lhctelegram\providers\SmartiConsent::checkPriorConsent(['render' => 'smarti_prior_consent', 'chat' => $next]);
+expectConsent(($r['validation_result'] ?? '') === 'valid', 'Expected inherited consent for same online_user_id');
+$reloaded = erLhcoreClassModelChat::fetch($next->id, false);
+expectConsent(($reloaded->chat_variables_array['pd_consent'] ?? '') === '1'
+    && ($reloaded->chat_variables_array['pd_consent_inherited_from'] ?? '') === (string)$prev->id, 'Inherited metadata missing');
+
+// Different doc revision must NOT inherit (use fresh online_user_id)
+$ouOld = 987654322;
+$prevOld = new erLhcoreClassModelChat();
+$prevOld->nick = 'Old rev visitor';
+$prevOld->time = time() - 600;
+$prevOld->gbot_id = 121;
+$prevOld->dep_id = 13;
+$prevOld->iwh_id = 11;
+$prevOld->online_user_id = $ouOld;
+$prevOld->status = erLhcoreClassModelChat::STATUS_CLOSED_CHAT;
+$prevOld->hash = sha1(random_bytes(20));
+$prevOld->chat_variables = json_encode(['pd_consent' => '1', 'pd_consent_doc' => 'old-revision'], JSON_UNESCAPED_UNICODE);
+$prevOld->saveThis();
+$next2 = new erLhcoreClassModelChat();
+$next2->nick = 'Old rev visitor';
+$next2->time = time();
+$next2->gbot_id = 121;
+$next2->dep_id = 13;
+$next2->iwh_id = 11;
+$next2->online_user_id = $ouOld;
+$next2->status = erLhcoreClassModelChat::STATUS_BOT_CHAT;
+$next2->hash = sha1(random_bytes(20));
+$next2->chat_variables = '{}';
+$next2->saveThis();
+$r2 = \LiveHelperChatExtension\lhctelegram\providers\SmartiConsent::checkPriorConsent(['render' => 'smarti_prior_consent', 'chat' => $next2]);
+expectConsent(($r2['validation_result'] ?? '') === '', 'Old consent revision must not inherit');
+
+// OzReply dep_id=6 must NOT inherit
+$next3 = clone $next2;
+$next3->id = null;
+$next3->dep_id = 6;
+$next3->hash = sha1(random_bytes(20));
+$next3->saveThis();
+$r3 = \LiveHelperChatExtension\lhctelegram\providers\SmartiConsent::checkPriorConsent(['render' => 'smarti_prior_consent', 'chat' => $next3]);
+expectConsent(($r3['validation_result'] ?? '') === '', 'OzReply must not inherit consent');
+
+echo "PASS: prior consent inheritance checks doc revision, online_user_id, and department scope\n";

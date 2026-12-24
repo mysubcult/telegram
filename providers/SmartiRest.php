@@ -51,15 +51,33 @@ final class SmartiRest
         };
         $chat = $event['params_customer']['chat'] ?? null;
         if ($limit > 0 && is_object($chat) && isset($event['params_request']['body'], $event['ch'])) {
+            $bodyToSend = $event['params_request']['body'];
+            $modified = false;
             try {
                 $cutoff = max((int)$chat->last_msg_id, (int)($event['params_customer']['msg']->id ?? 0));
-                $context = SmartiMediaContext::augment($event['params_request']['body'], $chat, $cutoff, $limit);
-                if ($context !== null && curl_setopt($event['ch'], CURLOPT_POSTFIELDS, $context['body'])) {
+                $context = SmartiMediaContext::augment($bodyToSend, $chat, $cutoff, $limit);
+                if ($context !== null) {
+                    $bodyToSend = $context['body'];
+                    $modified = true;
                     $trace->media_context = ['captions' => $context['captions'], 'images' => $context['images']];
                 }
             } catch (\Throwable $e) {
                 // Keep the original request usable if local file lookup fails.
                 $trace->media_context = ['error' => true];
+            }
+            try {
+                $cutoff = max((int)$chat->last_msg_id, (int)($event['params_customer']['msg']->id ?? 0));
+                $orderCtx = SmartiOrderContext::augment($bodyToSend, $chat, $cutoff, max(40, $limit));
+                if ($orderCtx !== null) {
+                    $bodyToSend = $orderCtx['body'];
+                    $modified = true;
+                    $trace->order_context = ['count' => $orderCtx['count']];
+                }
+            } catch (\Throwable $e) {
+                $trace->order_context = ['error' => true];
+            }
+            if ($modified) {
+                curl_setopt($event['ch'], CURLOPT_POSTFIELDS, $bodyToSend);
             }
         }
     }
@@ -112,6 +130,7 @@ final class SmartiRest
             'http' => $code,
             'result' => $result,
             ...(isset($trace->media_context) ? ['media_context' => $trace->media_context] : []),
+            ...(isset($trace->order_context) ? ['order_context' => $trace->order_context] : []),
         ]));
     }
 }

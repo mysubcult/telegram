@@ -32,15 +32,63 @@ class SmartiPurchaseReference
             );
             $query->execute([':chat' => (int)$chat->id, ':cutoff' => $cutoff]);
             $messages = $query->fetchAll(\PDO::FETCH_COLUMN);
+            // Also read OCR captions of visitor screenshots/photos (chats #27960, #27969).
+            $ocrMessages = [];
+            $fileIds = [];
+            foreach ($messages as $mText) {
+                if (preg_match_all('/\[file="?([0-9]+)_[a-f0-9]{32}"?\]/i', (string)$mText, $fm)) {
+                    foreach ($fm[1] as $fid) {
+                        $fileIds[(int)$fid] = true;
+                    }
+                }
+            }
+            if ($fileIds) {
+                $ids = array_slice(array_keys($fileIds), 0, 12);
+                $placeholders = implode(',', array_fill(0, count($ids), '?'));
+                $fstmt = \ezcDbInstance::get()->prepare(
+                    "SELECT caption_ocr FROM lh_chat_file WHERE chat_id = ? AND user_id = 0 AND id IN ($placeholders) AND caption_ocr IS NOT NULL AND caption_ocr <> ''"
+                );
+                $fstmt->execute(array_merge([(int)$chat->id], $ids));
+                foreach ($fstmt->fetchAll(\PDO::FETCH_COLUMN) as $cap) {
+                    $ocrMessages[] = (string)$cap;
+                }
+            }
+            $orderConflict = false;
             $reference = self::uniqueOrder($messages);
             if ($reference === null) {
                 $reference = '';
+                $orderConflict = true;
             } elseif ($reference !== '') {
                 $kind = 'order';
-            } else {
-                $reference = self::uniqueSerial($messages, $paidActivation ? (string)($state['ai_action_args']['serial_number'] ?? '') : null);
+            } elseif ($ocrMessages) {
+                $ocrOrder = self::uniqueOrderFromOcr($ocrMessages);
+                if ($ocrOrder !== '') {
+                    $reference = $ocrOrder;
+                    $kind = 'order';
+                }
+            }
+            if (!$orderConflict && $reference === '') {
+                $expectedSerial = $paidActivation ? (string)($state['ai_action_args']['serial_number'] ?? '') : null;
+                $reference = self::uniqueSerial($messages, $expectedSerial);
                 if ($reference !== '') {
                     $kind = 'serial';
+                } elseif ($ocrMessages) {
+                    $ocrSerial = self::uniqueSerialFromOcr($ocrMessages, $expectedSerial);
+                    if ($ocrSerial !== '') {
+                        $reference = $ocrSerial;
+                        $kind = 'serial';
+                    }
+                }
+            }
+            // If Smarti passed order_number in handoff_serial_operator and it appears in visitor text/OCR, accept it.
+            if (!$orderConflict && $reference === '' && $paidActivation) {
+                $argOrder = trim((string)($state['ai_action_args']['order_number'] ?? ''));
+                if ($argOrder !== '' && preg_match('~\ASD-[0-9]{8}-[A-F0-9]{6}\z~i', $argOrder)) {
+                    $haystack = implode("\n", array_merge($messages, $ocrMessages));
+                    if (stripos($haystack, $argOrder) !== false) {
+                        $reference = strtoupper($argOrder);
+                        $kind = 'order';
+                    }
                 }
             }
         }
@@ -48,8 +96,82 @@ class SmartiPurchaseReference
         // Request-local only. A direct/stale button cannot supply this property.
         $chat->smarti_visitor_order = $reference;
         $chat->smarti_visitor_purchase_kind = $kind;
-        $chat->smarti_visitor_purchase_details = $kind === 'order' ? 'Номер заказа указан посетителем в этом обращении.' : ($kind === 'serial' ? 'Серийный номер со слов покупателя, ранее указан в этом обращении.' : '');
+        $details = $kind === 'order'
+            ? (!empty($ocrMessages) ? 'Номер заказа указан в этом обращении.' : 'Номер заказа указан посетителем в этом обращении.')
+            : ($kind === 'serial' ? 'Серийный номер со слов или фото покупателя в этом обращении.' : '');
+        if ($kind === 'order' && preg_match('~\ASD-[0-9]{8}-[A-F0-9]{6}\z~i', $reference)
+            && class_exists(SmartiOrderContext::class)) {
+            $siteRes = SmartiOrderContext::lookupSite(['orderId' => strtoupper($reference)]);
+            if (is_array($siteRes)) {
+                $short = SmartiOrderContext::formatSiteShortStatus($siteRes);
+                if ($short !== '') {
+                    $details = 'Статус заказа: ' . $short . '.';
+                }
+            }
+        }
+        $chat->smarti_visitor_purchase_details = $details;
         return ['status' => \erLhcoreClassChatEventDispatcher::STOP_WORKFLOW, 'validation_result' => $reference !== '' ? 'valid' : ''];
+    }
+
+    private static function uniqueOrderFromOcr(array $captions): string
+    {
+        $sdMatches = [];
+        $mpMatches = [];
+        foreach ($captions as $cap) {
+            if (preg_match_all('~(?<![\pL\pN_-])(SD-[0-9]{8}-[A-F0-9]{6})(?![\pL\pN_-])~iu', $cap, $m)) {
+                foreach ($m[1] as $id) {
+                    $sdMatches[strtoupper($id)] = strtoupper($id);
+                }
+            }
+            if (preg_match('/смарт\s*диаг|smartdiag|diagzone|thinkdiag/iu', $cap)) {
+                if (preg_match_all('~(?<![\pL\pN_-])([0-9]{6,10}-[0-9]{4}(?:-[0-9]{1,3})?)(?![\pL\pN_-])~u', $cap, $om)) {
+                    foreach ($om[1] as $id) {
+                        $mpMatches[$id] = $id;
+                    }
+                }
+                if (preg_match_all('~заказ[^\d]{0,18}([0-9]{8,13})(?![\pL\pN_-])~iu', $cap, $zm)) {
+                    foreach ($zm[1] as $id) {
+                        if (!preg_match('/^[78]\d{10}$/', $id) && strlen($id) !== 12) {
+                            $mpMatches[$id] = $id;
+                        }
+                    }
+                }
+            }
+        }
+        if (count($sdMatches) === 1) {
+            return (string)reset($sdMatches);
+        }
+        if (count($sdMatches) === 0 && count($mpMatches) === 1) {
+            return (string)reset($mpMatches);
+        }
+        return '';
+    }
+
+    private static function uniqueSerialFromOcr(array $captions, ?string $expected): string
+    {
+        if ($expected !== null && !preg_match('/\A[0-9]{12}\z/', $expected)) {
+            return '';
+        }
+        $found = [];
+        $hasSmartDiagMarker = false;
+        foreach ($captions as $cap) {
+            if (preg_match('/смарт\s*диаг|smartdiag|thinkdiag|mucar|ediag|dbscar|diagzone/iu', $cap)) {
+                $hasSmartDiagMarker = true;
+            }
+            if (preg_match_all('~(?<![\pL\pN_-])([0-9]{12})(?![\pL\pN_-])~u', $cap, $m)) {
+                foreach ($m[1] as $s) {
+                    $found[$s] = $s;
+                }
+            }
+        }
+        if (!$hasSmartDiagMarker || count($found) !== 1) {
+            return '';
+        }
+        $serial = (string)reset($found);
+        if ($expected !== null && $serial !== $expected) {
+            return '';
+        }
+        return $serial;
     }
 
     private static function uniqueOrder(array $messages): ?string

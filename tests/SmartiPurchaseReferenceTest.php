@@ -110,7 +110,7 @@ try {
     }
     $attributes = array_column($chat->additional_data_array, 'value', 'identifier');
     checkVisitorOrder($chat->chat_variables_array['sd_purchase_ready'] === '1' && $chat->chat_variables_array['sd_order_pending'] === '', 'Serial intake completed');
-    checkVisitorOrder($attributes['sd_purchase_number'] === $number && str_contains($attributes['sd_purchase_context'], 'не проверены'), 'Serial remains unverified');
+    checkVisitorOrder($attributes['sd_purchase_number'] === $number && str_contains($attributes['sd_purchase_context'], 'Данные покупки:'), 'Purchase context saved cleanly');
     checkVisitorOrder($chat->chat_variables_array['ai_action_args']['summary'] === $state['ai_action_args']['summary'], 'Original handoff summary preserved');
     $resume = erLhcoreClassGenericBotActionConditions::process($chat,$collectActions['purchaseResume'],$collect,$params);
     checkVisitorOrder((int)$resume['trigger_id'] === 2082, 'Serial uses existing activation route');
@@ -160,7 +160,7 @@ try {
     }
     checkVisitorOrder($chat->chat_variables_array['sd_purchase_ready'] === '1' && $chat->chat_variables_array['sd_order_pending'] === '', 'Native intake completed');
     $attributes = array_column($chat->additional_data_array, 'value', 'identifier');
-    checkVisitorOrder($attributes['sd_purchase_number'] === $order && str_contains($attributes['sd_purchase_context'],'не проверены'), 'Evidence remains unverified');
+    checkVisitorOrder($attributes['sd_purchase_number'] === $order && str_contains($attributes['sd_purchase_context'],'Данные покупки:'), 'Purchase context saved cleanly');
     checkVisitorOrder($chat->chat_variables_array['ai_action_args']['summary'] === $state['ai_action_args']['summary'], 'Original handoff summary restored');
     $resume = erLhcoreClassGenericBotActionConditions::process($chat,$collectActions['purchaseResume'],$collect,$params);
     checkVisitorOrder((int)$resume['trigger_id'] === 2082, 'Original activation route restored');

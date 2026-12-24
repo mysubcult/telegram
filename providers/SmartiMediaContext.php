@@ -46,6 +46,17 @@ final class SmartiMediaContext
         $current = true;
         $currentMedia = false;
         $bytesLeft = max(0, self::MAX_REQUEST_BYTES - strlen($raw));
+        // Skip re-attaching prior photo originals on bare acknowledgements (e.g. "ок", "хорошо", "спасибо").
+        $skipOldImages = false;
+        foreach ($messages as $firstCheck) {
+            if ((int)$firstCheck->user_id === 0) {
+                $plain = trim((string)$firstCheck->msg);
+                if (!str_contains($plain, '[file=') && preg_match('/^(?:ок|окей|ok|хорошо|понял[аи]?|спасибо|благодарю|ясно|принял[аи]?|ладно|угу|ага|отлично|супер|всё\s+понятно|все\s+понятно)[\s!.,👍🤝🙏]*$/iu', $plain)) {
+                    $skipOldImages = true;
+                }
+                break;
+            }
+        }
         foreach ($messages as $message) {
             if ((int)$message->user_id !== 0) {
                 if ($visitorCount > 0 && ((int)$message->user_id > 0 || (int)$message->user_id === -2) && trim($message->msg) !== '') {
@@ -89,7 +100,7 @@ final class SmartiMediaContext
                 // Native media trigger uses only the first attachment. Send the remaining
                 // images of the current visitor turn and recover recent photos when OCR
                 // has not finished yet. Never re-send old originals just for history.
-                if ($isImage && count($images) < self::MAX_IMAGES && ($current || ($caption === '' && $visitorCount <= 3))
+                if (!$skipOldImages && $isImage && count($images) < self::MAX_IMAGES && ($current || ($caption === '' && $visitorCount <= 3))
                     && is_file($file->file_path_server) && is_readable($file->file_path_server)) {
                     $size = filesize($file->file_path_server);
                     if ($size > 0 && $size <= self::MAX_IMAGE_BYTES && 4 * (int)ceil($size / 3) + 128 <= $bytesLeft) {

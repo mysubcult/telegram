@@ -62,6 +62,136 @@ class TelegramFix
     const EDIT_HINT = 'Ответьте на это сообщение текстом: что добавить или изменить в правке. ИИ переделает её с учётом ваших слов, клиенту ответ не уйдёт.';
     const USAGE = 'Напишите после /fix, что не так, например: «/fix нельзя менять подписку на другую, только новая оплата». Лучше ответом на неверное сообщение. Заметка попадёт в следующую сводку по команде /digest.';
 
+    private const PROMPT = '📝 Заметка к сводке';
+    private const NOTES = '/var/lib/smartdiag-notes/';
+
+    public static function fixText($text, $username)
+    {
+        if (!preg_match('~^/(?:fix|фикс)(?:@([A-Za-z0-9_]+))?(?:\s+|$)(.*)$~isuD', trim((string)$text), $m)) return null;
+        return empty($m[1]) || strcasecmp($m[1], $username) === 0 ? trim($m[2]) : null;
+    }
+
+    private static function pendingFile($bot, $message)
+    {
+        return self::NOTES . 'pending/' . (int)$bot->id . '-' . (int)$message->getMessageThreadId() . '-' . (int)$message->getFrom()->getId();
+    }
+
+    private static function isPrompt($message, $bot)
+    {
+        $reply = $message->getReplyToMessage();
+        return $reply && $reply->getFrom() && (int)$reply->getFrom()->getId() === (int)$bot->bot_api &&
+            str_starts_with((string)$reply->getText(), self::PROMPT);
+    }
+
+    private static function askForNote($message, $bot)
+    {
+        $raw = \erLhcoreClassExtensionLhctelegram::getTelegramRawMessageData($message);
+        $reply = \erLhcoreClassExtensionLhctelegram::extractTelegramReplyData($message);
+        $target = !empty($reply['is_explicit_reply']) ? ($raw['reply_to_message'] ?? []) : [];
+        $draft = ['time' => time(), 'target' => (int)($target['message_id'] ?? 0),
+            'text' => mb_substr((string)($target['text'] ?? $target['caption'] ?? ''), 0, 3000),
+            'quote' => mb_substr((string)($reply['quote_text'] ?? ''), 0, 1000)];
+        $ok = file_put_contents(self::pendingFile($bot, $message), json_encode($draft, JSON_UNESCAPED_UNICODE), LOCK_EX);
+        return self::send($bot, [
+            'chat_id' => $bot->group_chat_id, 'message_thread_id' => $message->getMessageThreadId(),
+            'reply_parameters' => ['message_id' => $message->getMessageId()],
+            'text' => self::PROMPT . ($ok ? "\nОтветьте текстом или голосом до 60 секунд. Следующее сообщение в этой теме в течение 10 минут станет заметкой. Для отмены — /cancel." : "\nНапишите /fix и текст в одном сообщении."),
+            'reply_markup' => ['force_reply' => true, 'selective' => true, 'input_field_placeholder' => 'Заметка для внутренней сводки'],
+        ]);
+    }
+
+    private static function recorded($bot, $id)
+    {
+        $stmt = \ezcDbInstance::get()->prepare('SELECT id FROM lhc_telegram_fix WHERE bot_id=1 AND group_chat_id=? AND request_msg_id=? LIMIT 1');
+        $stmt->execute([(string)$bot->group_chat_id, (int)$id]);
+        return (bool)$stmt->fetchColumn();
+    }
+
+    // Before any support reply, including the mail send path. Returning null
+    // alone means the message belongs to the existing LHC routing.
+    public static function route($message, $bot)
+    {
+        $thread = (int)$message->getMessageThreadId();
+        if ((int)$bot->id !== 1 || (int)$bot->bot_client !== 1 || $thread <= 0 ||
+            (int)$message->getChat()->getId() !== (int)$bot->group_chat_id || !$message->getFrom()) return null;
+
+        $text = trim((string)$message->getText());
+        $fix = self::fixText($text, $bot->bot_username);
+        $notes = $thread === (int)@file_get_contents(self::NOTES . 'topic');
+        $file = self::pendingFile($bot, $message);
+        $draft = is_file($file) ? json_decode((string)file_get_contents($file), true) : [];
+        if (($draft['time'] ?? 0) < time() - 600) $draft = [];
+        $prompt = self::isPrompt($message, $bot);
+        if (!$notes && !$draft && !$prompt && $fix === null) {
+            // A retry of a plain note can arrive after the draft was consumed.
+            return self::recorded($bot, $message->getMessageId()) ? \Longman\TelegramBot\Request::emptyResponse() : null;
+        }
+        $cancel = preg_match('~^/cancel(?:@' . preg_quote($bot->bot_username, '~') . ')?$~iD', $text);
+        if (!$cancel && $fix === null && str_starts_with($text, '/') && !$prompt) {
+            return $notes && !preg_match('~^/digest(?:@\w+)?$~iuD', $text) ? \Longman\TelegramBot\Request::emptyResponse() : null;
+        }
+        $operator = \erLhcoreClassModelTelegramOperator::findOne(['filter' => [
+            'bot_id' => 1, 'confirmed' => 1, 'tuser_id' => $message->getFrom()->getId()]]);
+        if (!($operator instanceof \erLhcoreClassModelTelegramOperator)) return \Longman\TelegramBot\Request::emptyResponse();
+        $dest = ['chat_id' => $bot->group_chat_id, 'message_thread_id' => $thread];
+        if ($cancel) {
+            @unlink($file);
+            return self::send($bot, $dest + ['text' => 'Ввод заметки отменён.']);
+        }
+        if ($fix === '' && $thread !== self::digestTopicId($bot)) return self::askForNote($message, $bot);
+        $voice = $message->getVoice();
+        $id = (int)$message->getMessageId();
+        $scope = 'sd_fix_1_' . $thread;
+        if (!TelegramLiveHelperChatOperator::acquireTelegramMessageLock($id, $scope, 1)) return \Longman\TelegramBot\Request::emptyResponse();
+        try {
+            if (self::recorded($bot, $id)) return \Longman\TelegramBot\Request::emptyResponse();
+            if ($voice) {
+                $text = self::voiceNote($voice, $bot);
+                if ($text === '') return self::send($bot, $dest + ['text' => 'Голос не распознан. Запишите до 60 секунд или отправьте текст через /fix.']);
+                $text = '🎙 ' . $text;
+            } elseif ($text === '') {
+                return \Longman\TelegramBot\Request::emptyResponse();
+            }
+            $result = self::handleRequest($message, $bot, $fix ?? $text, $fix === null ? $draft : []);
+            if ($draft) @unlink($file);
+            return $result;
+        } finally {
+            TelegramLiveHelperChatOperator::releaseTelegramMessageLock($id, $scope);
+        }
+    }
+
+    private static function voiceNote($voice, $bot)
+    {
+        if ((int)$voice->getDuration() > 60 || (int)$voice->getFileSize() > 2000000) return '';
+        try {
+            $info = \Longman\TelegramBot\Request::getFile(['file_id' => $voice->getFileId()]);
+            if (!$info->isOk()) return '';
+            $path = (string)$info->getResult()->getFilePath();
+            if (!preg_match('~^voice/[a-zA-Z0-9_-]+\.(?:oga|ogg|opus)$~D', $path)) return '';
+            $client = new \GuzzleHttp\Client(['timeout' => 6, 'connect_timeout' => 2, 'allow_redirects' => false, 'proxy' => '']);
+            $response = $client->get('https://api.telegram.org/file/bot' . $bot->bot_api . '/' . $path, ['stream' => true]);
+            if ($response->getStatusCode() !== 200) return '';
+            $bytes = \GuzzleHttp\Psr7\Utils::copyToString($response->getBody(), 2000001);
+            return self::decodeVoice($bytes);
+        } catch (\Throwable $e) {
+            return '';
+        }
+    }
+
+    public static function decodeVoice(string $bytes): string
+    {
+        if (!str_starts_with($bytes, 'OggS') || strlen($bytes) > 2000000) return '';
+        $proc = proc_open(['/usr/bin/timeout', '-k', '1', '22', '/usr/bin/prlimit', '--stack=1048576:1048576',
+            '/usr/bin/python3', '-I', '-B', '/opt/smartdiag-notes/transcribe.py'],
+            [['pipe','r'], ['pipe','w'], ['file','/dev/null','a']], $pipes);
+        if (!is_resource($proc)) return '';
+        fwrite($pipes[0], $bytes);
+        fclose($pipes[0]);
+        $result = trim(stream_get_contents($pipes[1]));
+        fclose($pipes[1]);
+        return proc_close($proc) === 0 ? $result : '';
+    }
+
     public static function getSession()
     {
         return \erLhcoreClassExtensionLhctelegram::getSession();
@@ -171,10 +301,11 @@ class TelegramFix
     /**
      * "/fix ..." in a topic or text in the digest topic. Returns the ServerResponse of the reply.
      */
-    public static function handleRequest($message, $bot, $comment)
+    public static function handleRequest($message, $bot, $comment, $draft = [])
     {
         $groupChatId = $message->getChat()->getId();
         $threadId = (int)$message->getMessageThreadId();
+        if ((int)$bot->id === 1 && (int)$bot->group_chat_id !== (int)$groupChatId) return \Longman\TelegramBot\Request::emptyResponse();
         $comment = trim((string)$comment);
 
         $operator = \erLhcoreClassModelTelegramOperator::findOne(array('filter' => array('bot_id' => $bot->id, 'confirmed' => 1, 'tuser_id' => $message->getFrom()->getId())));
@@ -193,6 +324,8 @@ class TelegramFix
 
         $replyData = \erLhcoreClassExtensionLhctelegram::extractTelegramReplyData($message);
         $replyTopicMsgId = !empty($replyData['is_explicit_reply']) ? (int)$replyData['reply_message_id'] : 0;
+
+        if ($draft) $replyTopicMsgId = (int)$draft['target'];
 
         // A reply to a proposal asks to rework it
         $parent = self::findByStatusMessage($bot, $replyTopicMsgId);
@@ -221,10 +354,24 @@ class TelegramFix
             'quote' => $parent === null ? mb_substr((string)($replyData['quote_text'] ?? ''), 0, 1000) : '',
         ), 'strlen');
 
+        if ($draft) $targetText = array_filter(['text' => $draft['text'], 'quote' => $draft['quote']], 'strlen');
+        elseif ((int)$bot->id === 1 && self::isPrompt($message, $bot)) $targetText = [];
+
         $chatId = 0;
-        $tchat = \erLhcoreClassModelTelegramChat::findOne(array('filter' => array('bot_id' => $bot->id, 'tchat_id' => $threadId, 'type' => 1)));
-        if ($tchat instanceof \erLhcoreClassModelTelegramChat) {
-            $chatId = (int)$tchat->chat_id;
+        $filter = ['bot_id' => $bot->id, 'tchat_id' => $threadId];
+        $mail = (int)$bot->id === 1 ? \erLhcoreClassModelTelegramChat::findOne(['filter' => $filter + ['type' => 2]]) : null;
+        if ($mail instanceof \erLhcoreClassModelTelegramChat) {
+            $targetText['mail_conversation_id'] = (int)$mail->chat_id;
+            foreach (['text', 'quote'] as $key) {
+                if (isset($targetText[$key])) {
+                    $targetText[$key] = preg_replace(['~https?://\S+~iu', '~[^\s<>]+@[^\s<>]+~u'], ['[ссылка]', '[почта]'], $targetText[$key]);
+                }
+            }
+        } elseif ((int)$bot->id === 1 && $threadId === (int)@file_get_contents(self::NOTES . 'topic')) {
+            $targetText['source'] = 'notes';
+        } else {
+            $tchat = \erLhcoreClassModelTelegramChat::findOne(['filter' => $filter + ['type' => 1]]);
+            if ($tchat instanceof \erLhcoreClassModelTelegramChat) $chatId = (int)$tchat->chat_id;
         }
         if ($parent !== null) {
             $chatId = (int)$parent['chat_id'];

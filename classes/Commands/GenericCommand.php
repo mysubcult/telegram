@@ -55,8 +55,13 @@ class GenericCommand extends SystemCommand
         $user_id = $message->getFrom()->getId();
         $command = $message->getCommand();
 
-        // Slash-prefixed draft text is editing input, before /pay, /hint or /fix routing.
+        // Private fixes take precedence over drafts, which still precede /pay and /hint.
         $draftBot = \erLhcoreClassModule::getExtensionInstance('erLhcoreClassExtensionLhctelegram')->getBot();
+        if (is_object($draftBot)) {
+            $note = \LiveHelperChatExtension\lhctelegram\providers\TelegramFix::route($message, $draftBot);
+            if ($note !== null) return $note;
+        }
+
         if (is_object($draftBot) && (int)$draftBot->bot_client === 1 && (int)$message->getMessageThreadId() > 0 &&
             \LiveHelperChatExtension\lhctelegram\providers\TelegramSuggest::isBotDraftMessage($message->getReplyToMessage(), $draftBot)) {
             $genericMessage = $this->telegram->getCommandObject('genericmessage');

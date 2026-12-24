@@ -338,6 +338,9 @@ class GenericmessageCommand extends SystemCommand
 
         if ($tBot->bot_client == 1) {
 
+            $note = \LiveHelperChatExtension\lhctelegram\providers\TelegramFix::route($message, $tBot);
+            if ($note !== null) return $note;
+
             // Keep the "/" menu of the group in line with the LHC commands (sent only when they changed)
             \LiveHelperChatExtension\lhctelegram\providers\TelegramTopicCommands::sync($tBot);
 

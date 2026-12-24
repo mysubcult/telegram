@@ -356,6 +356,8 @@ class TelegramMailTopics
         $attachments = self::formatAttachments((array)$mail->attachments);
         if ($attachments !== '') {
             $lines[] = $attachments;
+        } elseif (self::isReceiptHeadingOnly($mail)) {
+            $lines[] = 'ℹ️ <i>В письме только заголовок квитанции, номер и дата заказа. Файла и ссылки на квитанцию нет.</i>';
         }
 
         $url = self::getConversationUrl($conversation);
@@ -406,14 +408,36 @@ class TelegramMailTopics
     }
 
     // Plain text of the e-mail without the quoted history of previous messages
+    private static function plainHtml($body)
+    {
+        $html = preg_replace('#<(style|script|head)\b[^>]*>.*?</\1>#is', '', $body);
+        $html = preg_replace('#<(br|/p|/div|/tr|/li|/h[1-6])\b[^>]*>#i', "\n", $html);
+        return html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    }
+
+    private static function isReceiptHeadingOnly($mail)
+    {
+        // SmartDiag orders inbox only. Check both full parts before removing quotes or truncating.
+        if ((int)($mail->mailbox_id ?? 0) !== 7 || (int)($mail->is_external ?? 0) !== 1 ||
+            (int)($mail->has_attachment ?? 1) !== 0 || !empty($mail->attachments)) {
+            return false;
+        }
+        $html = (string)$mail->body;
+        if (preg_match('~<(?:img|a|object|svg|picture|iframe|embed|video|audio)\b|href\s*=|https?:|www\.|cid:|data:|url\s*\(~i', $html)) {
+            return false;
+        }
+        $pattern = '~^\s*Квитанция\s+по\s+заказу\s*№\s*SD-\d{8}-[A-F0-9]{6}\s+от\s+\d{1,2}\s+[а-яё]+\s+\d{4}\s+г\.?\s+в\s+\d{1,2}:\d{2}\s*$~iuD';
+        $plain = trim((string)$mail->alt_body);
+        return ($plain !== '' || trim($html) !== '') &&
+            ($plain === '' || preg_match($pattern, $plain)) &&
+            (trim($html) === '' || preg_match($pattern, self::plainHtml($html)));
+    }
+
     public static function getMailText($mail)
     {
         $text = trim((string)$mail->alt_body);
-
         if ($text === '') {
-            $html = preg_replace('#<(style|script|head)\b[^>]*>.*?</\1>#is', '', (string)$mail->body);
-            $html = preg_replace('#<(br|/p|/div|/tr|/li|/h[1-6])\b[^>]*>#i', "\n", $html);
-            $text = html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            $text = self::plainHtml((string)$mail->body);
         }
 
         $lines = array();

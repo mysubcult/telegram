@@ -17,6 +17,34 @@ function expectMailTopic($condition, $message)
     }
 }
 
+// Keep buildBody independent of the live back office and Telegram.
+class erConfigClassLhConfig
+{
+    public static function getInstance() { return new self(); }
+    public function getSetting(...$args) { return ''; }
+}
+
+$receipt = [
+    'mailbox_id' => 7, 'is_external' => 1, 'has_attachment' => 0, 'attachments' => [],
+    'alt_body' => '', 'body' => '<h1>Квитанция по заказу</h1><p>№&nbsp;SD-20260101-ABC123</p><p>от 1 января 2026 г. в 12:00</p>'
+];
+$render = static fn(array $changes) => TelegramMailTopics::buildBody((object)[], (object)($changes + $receipt));
+$note = 'Файла и ссылки на квитанцию нет';
+$plain = TelegramMailTopics::getMailText((object)$receipt);
+expectMailTopic(str_contains($render([]), $note) && str_contains($render([]), 'ABC123'), 'explain heading without losing order number');
+expectMailTopic(str_contains($render(['alt_body' => $plain, 'body' => '']), $note), 'plain text heading');
+foreach ([
+    ['mailbox_id' => 5], ['is_external' => 0], ['has_attachment' => 1],
+    ['attachments' => [['name' => 'receipt.pdf', 'size' => 100]]],
+    ['body' => $receipt['body'] . '<img src="cid:test">'],
+    ['body' => '<a href="/receipt">' . $receipt['body'] . '</a>', 'alt_body' => $plain],
+    ['body' => $receipt['body'] . '<p>Итого 200</p>', 'alt_body' => $plain],
+    ['alt_body' => $plain . "\n> https://example.com/receipt"],
+    ['body' => ''], ['body' => 'Квитанция по заказу']
+] as $idx => $changes) {
+    expectMailTopic(!str_contains($render($changes), $note), 'unexpected heading notice in case ' . $idx);
+}
+
 $mail = (object)[
     'alt_body' => "Thanks, it works now.\n\nOn Mon, 26 Oct 2026 at 10:00, Support <support@example.com> wrote:\n> Please try again",
     'body' => ''

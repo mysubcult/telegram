@@ -250,8 +250,14 @@ class SmartiFeedback
             if ((int)$msg['user_id'] === 0 && (int)$msg['time'] > $now - self::INVITE_DELAY) {
                 return 'continue';
             }
-            if ((int)$msg['id'] > (int)$answer['id'] && (int)$msg['user_id'] === 0 && !self::acknowledgement($msg)) {
-                return 'continue';
+            if ((int)$msg['id'] > (int)$answer['id'] && (int)$msg['user_id'] === 0) {
+                $menuFb = self::meta($msg)['content']['sd_menu_feedback'] ?? null;
+                if (is_array($menuFb) && ($menuFb['outcome'] ?? '') === 'helped') {
+                    return 'continue';
+                }
+                if (!self::acknowledgement($msg)) {
+                    return 'continue';
+                }
             }
         }
         $vars['sd_feedback'] = [

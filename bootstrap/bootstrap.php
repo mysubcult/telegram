@@ -42,6 +42,7 @@ class erLhcoreClassExtensionLhctelegram
         $dispatcher->listen('chat.genericbot_event_handler', \LiveHelperChatExtension\lhctelegram\providers\SmartiSerialFollowup::class . '::claim');
         $dispatcher->listen('chat.genericbot_event_handler', \LiveHelperChatExtension\lhctelegram\providers\SmartiPurchaseReference::class . '::fromVisitorMessages');
         $dispatcher->listen('chat.genericbot_event_handler', \LiveHelperChatExtension\lhctelegram\providers\SmartiFeedback::class . '::handle');
+        $dispatcher->listen('chat.genericbot_event_handler', \LiveHelperChatExtension\lhctelegram\providers\SmartiMenu::class . '::handle');
         $dispatcher->listen('chat.webhook_incoming', \LiveHelperChatExtension\lhctelegram\providers\TelegramIncomingRichMessage::class . '::normalize');
         $dispatcher->listen('chat.webhook_incoming', \LiveHelperChatExtension\lhctelegram\providers\SmartiIncomingButtons::class . '::filter');
         $dispatcher->listen('chat.genericbot_get_trigger_click', \LiveHelperChatExtension\lhctelegram\providers\SmartiConsent::class . '::onTriggerClick');

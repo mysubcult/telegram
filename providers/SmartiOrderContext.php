@@ -309,8 +309,16 @@ final class SmartiOrderContext
         if (!preg_match('/заказ|wb|wildberries|вайлдберр|вб/iu', $text)) {
             return [];
         }
-        preg_match_all('~(?<![\pL\pN_-])([A-Za-z0-9]{16,40})(?![\pL\pN_-])~u', $text, $m);
-        return array_values(array_unique($m[1] ?? []));
+        preg_match_all('~(?<![\pL\pN._-])([A-Za-z0-9]{16,40}|[A-Za-z0-9]+(?:\.[A-Za-z0-9]+){2,6})(?![\pL\pN._-])~u', $text, $m);
+        $out = [];
+        foreach ($m[1] ?? [] as $cand) {
+            $len = strlen($cand);
+            if ($len < 16 || $len > 64 || !preg_match('/\d/', $cand)) {
+                continue;
+            }
+            $out[$cand] = $cand;
+        }
+        return array_values($out);
     }
 
     private static function extractSerials(string $text): array

@@ -15,6 +15,7 @@ require_once 'lib/vendor/autoload.php';
 require_once 'ezcomponents/Base/src/base.php';
 spl_autoload_register(['ezcBase', 'autoload'], true, false);
 erLhcoreClassSystem::init();
+erLhcoreClassSystem::instance()->SiteDir = rtrim($root, '/') . '/';
 ezcBaseInit::setCallback('ezcInitDatabaseInstance', 'erLhcoreClassLazyDatabaseConfiguration');
 require_once 'extension/lhctelegram/bootstrap/bootstrap.php';
 require_once 'extension/lhctelegram/providers/SmartiConfig.php';
@@ -53,7 +54,13 @@ assertTrue($groupId > 0, 'menu group exists in Bot 121');
 $tStmt = $db->prepare('SELECT id, name, actions FROM lh_generic_bot_trigger WHERE bot_id = :bot AND group_id = :gid');
 $tStmt->execute([':bot' => $botId, ':gid' => $groupId]);
 $triggers = $tStmt->fetchAll(PDO::FETCH_ASSOC);
-assertEq(count($triggers), 45, 'all 45 native menu triggers exist');
+assertEq(count($triggers), 43, 'all 43 native menu triggers exist (no page stubs)');
+
+$pageStubCount = (int)$db->query('SELECT COUNT(*) FROM lh_generic_bot_trigger WHERE bot_id = ' . (int)$botId . ' AND id IN (2375, 2385)')->fetchColumn();
+assertEq($pageStubCount, 0, 'page stub triggers #2375 and #2385 are deleted');
+
+$arg2166 = (int)$db->query('SELECT as_argument FROM lh_generic_bot_trigger WHERE bot_id = ' . (int)$botId . ' AND id = 2166')->fetchColumn();
+assertEq($arg2166, 1, 'widget greeting trigger #2166 allows as_argument = 1');
 
 $byId = [];
 foreach ($triggers as $t) {
@@ -83,7 +90,7 @@ foreach ($triggers as $t) {
                 }
             }
             $qrs = $a['content']['quick_replies'] ?? [];
-            assertTrue(count($qrs) <= 7, "at most 7 buttons on screen in #{$t['id']} ({$t['name']})");
+            assertTrue(count($qrs) <= 10, "at most 10 buttons on flat screen in #{$t['id']} ({$t['name']})");
             foreach ($qrs as $qr) {
                 $label = (string)($qr['content']['name'] ?? '');
                 $payload = (string)($qr['content']['payload'] ?? '');
@@ -100,18 +107,18 @@ foreach ($triggers as $t) {
     }
 }
 
-// 3. Entry triggers (#2087, #2038, #2166, #2031) & native regex condition checks
-foreach ([2087, 2038, 2166] as $tid) {
+// 3. Entry triggers (#2087, #2038, #2166, #2374) & native regex condition checks
+foreach ([2087, 2038, 2166, 2374] as $tid) {
     $st = $db->prepare('SELECT actions FROM lh_generic_bot_trigger WHERE id = :id');
     $st->execute([':id' => $tid]);
     $acts = json_decode((string)$st->fetchColumn(), true);
     $found = false;
     foreach ($acts as $a) {
-        if (($a['type'] ?? '') === 'text' && count($a['content']['quick_replies'] ?? []) === 6) {
+        if (($a['type'] ?? '') === 'text' && count($a['content']['quick_replies'] ?? []) === 10) {
             $found = true;
         }
     }
-    assertTrue($found, "entry trigger #{$tid} has 6 main menu p1 buttons");
+    assertTrue($found, "entry trigger #{$tid} has 10 flat main menu buttons");
 }
 
 $st = $db->prepare('SELECT actions FROM lh_generic_bot_trigger WHERE id = 2031');
@@ -152,4 +159,44 @@ assertTrue(!$match($subPattern, $qMsg) || $match($shortQPattern, $qMsg), 'short 
 $ackMsg = 'Ожидайте, пожалуйста.';
 assertTrue(!$match($subPattern, $ackMsg), 'short ack suppresses feedback buttons');
 
-echo "SmartiMenuTest (100% native) OK\n";
+// 4. End-to-end DB-transactional simulation of pre-chat button click on #2166 (rolled back)
+$db->beginTransaction();
+try {
+    $chat = new erLhcoreClassModelChat();
+    $chat->dep_id = 1;
+    $chat->theme_id = 10;
+    $chat->gbot_id = $botId;
+    $chat->nick = 'Visitor Menu Click Test';
+    $chat->hash = sha1(random_bytes(20));
+    $chat->time = time();
+    $chat->status = erLhcoreClassModelChat::STATUS_PENDING_CHAT;
+    $chat->saveThis();
+
+    erLhcoreClassChatValidator::setBot($chat, [
+        'bot_id' => $botId,
+        'trigger_id' => 2166,
+        'trigger_button_id' => substr(md5('2381'), 0, 16) . '__' . substr(md5('🔑 Подписка и тест'), 0, 16),
+        'processed' => false,
+    ]);
+
+    $msgs = $db->query('SELECT user_id, msg FROM lh_msg WHERE chat_id = ' . (int)$chat->id . ' ORDER BY id ASC')->fetchAll(PDO::FETCH_ASSOC);
+    assertTrue(count($msgs) >= 3, 'pre-chat click on #2166 creates greeting + click + PD consent prompt (got ' . count($msgs) . ')');
+    $allText = implode("\n", array_column($msgs, 'msg'));
+    assertTrue(str_contains($allText, 'Подписка и тест'), 'click message recorded');
+    assertTrue(str_contains($allText, 'согласие на обработку персональных данных'), 'PD consent prompt shown');
+
+    $cv = json_decode((string)$db->query('SELECT chat_variables FROM lh_chat WHERE id = ' . (int)$chat->id)->fetchColumn(), true) ?: [];
+    assertEq((string)($cv['pd_consent_q'] ?? ''), '', 'menu click before consent must NOT set pd_consent_q=1');
+
+    // Now simulate clicking "Даю согласие" (#2087) -> must open main menu directly without calling AI
+    $t2087 = erLhcoreClassModelGenericBotTrigger::fetch(2087);
+    erLhcoreClassGenericBotWorkflow::processTrigger($chat, $t2087, false, ['args' => []]);
+    $msgsAfter = $db->query('SELECT user_id, msg, meta_msg FROM lh_msg WHERE chat_id = ' . (int)$chat->id . ' ORDER BY id DESC LIMIT 1')->fetch(PDO::FETCH_ASSOC);
+    assertTrue(str_contains((string)($msgsAfter['msg'] ?? ''), 'согласие получено'), 'consent confirmation message shown');
+    $metaAfter = json_decode((string)($msgsAfter['meta_msg'] ?? ''), true);
+    assertEq(count($metaAfter['content']['quick_replies'] ?? []), 10, '10 menu buttons shown after consent');
+} finally {
+    $db->rollback();
+}
+
+echo "SmartiMenuTest (100% native + #2166 e2e) OK\n";

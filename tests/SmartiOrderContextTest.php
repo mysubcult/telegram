@@ -46,6 +46,16 @@ file_put_contents($tmpCache, json_encode([
         'created_at' => '2026-12-23',
         'updated_at' => '2026-12-24',
     ],
+    [
+        'marketplace' => 'wb',
+        'order_number' => 'ab12cd34ef56.0123456789.01234567.01234567',
+        'base_order_number' => '9876543210123456789',
+        'status_code' => 'delivered',
+        'status_label' => 'Доставлен / выкуплен',
+        'items_summary' => 'Автосканер ELM327',
+        'created_at' => '2026-12-18',
+        'updated_at' => '2026-12-21',
+    ],
 ], JSON_UNESCAPED_UNICODE));
 
 $db = ezcDbInstance::get();
@@ -95,6 +105,25 @@ try {
     assertOrderCtx(str_contains($res['body'], 'Autocom CDP+ 1PCB') && str_contains($res['body'], 'Доставлен (FBO)'), 'Ozon order missing');
     assertOrderCtx(str_contains($res['body'], 'Thinkdiag 2 Diagzone PRO') && str_contains($res['body'], 'В доставке (FBS)'), 'YM order missing');
 
+    // WB srid (dotted, >40 chars) and gNumber must both match
+    $wbSridMsg = new erLhcoreClassModelmsg();
+    $wbSridMsg->chat_id = $chat->id;
+    $wbSridMsg->user_id = 0;
+    $wbSridMsg->time = time();
+    $wbSridMsg->msg = 'Заказ WB ab12cd34ef56.0123456789.01234567.01234567 и проверьте docs.smartdiag.rf';
+    $wbSridMsg->saveThis();
+    $wbRes = SmartiOrderContext::augment(json_encode(['contents' => [['role' => 'user', 'parts' => [['text' => $wbSridMsg->msg]]]]]), $chat, (int)$wbSridMsg->id, 1);
+    assertOrderCtx(is_array($wbRes) && str_contains($wbRes['body'], 'Доставлен / выкуплен') && str_contains($wbRes['body'], 'Автосканер ELM327'), 'WB srid order missing');
+
+    $wbGnumMsg = new erLhcoreClassModelmsg();
+    $wbGnumMsg->chat_id = $chat->id;
+    $wbGnumMsg->user_id = 0;
+    $wbGnumMsg->time = time();
+    $wbGnumMsg->msg = 'Мой заказ на Wildberries 9876543210123456789';
+    $wbGnumMsg->saveThis();
+    $wbGRes = SmartiOrderContext::augment(json_encode(['contents' => [['role' => 'user', 'parts' => [['text' => $wbGnumMsg->msg]]]]]), $chat, (int)$wbGnumMsg->id, 1);
+    assertOrderCtx(is_array($wbGRes) && str_contains($wbGRes['body'], 'Доставлен / выкуплен'), 'WB gNumber order missing');
+
     // No consent -> null
     $chat->chat_variables_array = [];
     assertOrderCtx(SmartiOrderContext::augment($raw, $chat, (int)$m1->id, 20) === null, 'Must require consent');
@@ -104,7 +133,7 @@ try {
     $chat->dep_id = 6;
     assertOrderCtx(SmartiOrderContext::augment($raw, $chat, (int)$m1->id, 20) === null, 'Must exclude OzReply');
 
-    echo "PASS: SmartiOrderContext augments site + Ozon + YM orders without PII and respects consent/scope\n";
+    echo "PASS: SmartiOrderContext augments site + Ozon + YM + WB (srid/gNumber) orders without PII and respects consent/scope\n";
 } finally {
     SmartiOrderContext::$siteLookupOverride = null;
     SmartiOrderContext::$mpCacheOverride = null;

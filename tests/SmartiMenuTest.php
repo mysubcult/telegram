@@ -1,8 +1,13 @@
 <?php
 /**
- * Isolated test for SmartiMenu provider, triggers, pdGate, and Telegram/MAX button templates.
- * Always rolls back synthetic DB data; sends no network requests.
+ * Verification for 100% native LHC interactive menu & Ozon-style feedback flow.
+ * Confirms SmartiMenu.php is removed and native #2031 conditions work end-to-end.
  */
+
+if (PHP_SAPI !== 'cli') {
+    http_response_code(404);
+    exit;
+}
 
 $root = getenv('LHC_TEST_ROOT') ?: dirname(__DIR__, 3);
 chdir($root);
@@ -13,9 +18,7 @@ erLhcoreClassSystem::init();
 ezcBaseInit::setCallback('ezcInitDatabaseInstance', 'erLhcoreClassLazyDatabaseConfiguration');
 require_once 'extension/lhctelegram/bootstrap/bootstrap.php';
 require_once 'extension/lhctelegram/providers/SmartiConfig.php';
-require_once 'extension/lhctelegram/providers/SmartiMenu.php';
 
-use LiveHelperChatExtension\lhctelegram\providers\SmartiMenu;
 use LiveHelperChatExtension\lhctelegram\providers\SmartiConfig;
 
 function assertEq($actual, $expected, string $msg): void
@@ -34,17 +37,12 @@ function assertTrue(bool $cond, string $msg): void
     }
 }
 
-// 1. Substantive answer detection
-assertTrue(!SmartiMenu::isSubstantiveAnswer(''), 'empty text is not substantive');
-assertTrue(!SmartiMenu::isSubstantiveAnswer('Как называется приложение в разделе «О программе»?'), 'short clarifying question is not substantive');
-assertTrue(!SmartiMenu::isSubstantiveAnswer('Ожидайте, пожалуйста.'), 'short ack is not substantive');
-assertTrue(SmartiMenu::isSubstantiveAnswer('Подробнее: https://смартдиаг.рф/subscriptions'), 'short text with link is substantive');
-assertTrue(
-    SmartiMenu::isSubstantiveAnswer(str_repeat('Проверьте подключение по Bluetooth и зажигание автомобиля, затем выберите нужный блок управления для диагностики. ', 2)),
-    'long answer is substantive'
-);
+// 1. Confirm custom SmartiMenu.php provider is completely gone
+assertTrue(!file_exists($root . '/extension/lhctelegram/providers/SmartiMenu.php'), 'SmartiMenu.php must be removed');
+$bootstrapSrc = file_get_contents($root . '/extension/lhctelegram/bootstrap/bootstrap.php');
+assertTrue(strpos($bootstrapSrc, 'SmartiMenu') === false, 'bootstrap.php must not reference SmartiMenu');
 
-// 2. Database trigger & Telegram callback_data audit
+// 2. Database trigger audit: 45 pure native triggers in group 12
 $db = ezcDbInstance::get();
 $botId = SmartiConfig::botId();
 $stmt = $db->prepare('SELECT id FROM lh_generic_bot_group WHERE bot_id = :bot AND name = :name LIMIT 1');
@@ -55,153 +53,103 @@ assertTrue($groupId > 0, 'menu group exists in Bot 121');
 $tStmt = $db->prepare('SELECT id, name, actions FROM lh_generic_bot_trigger WHERE bot_id = :bot AND group_id = :gid');
 $tStmt->execute([':bot' => $botId, ':gid' => $groupId]);
 $triggers = $tStmt->fetchAll(PDO::FETCH_ASSOC);
-assertEq(count($triggers), 24, 'all 24 menu triggers exist');
+assertEq(count($triggers), 45, 'all 45 native menu triggers exist');
 
 $byId = [];
 foreach ($triggers as $t) {
     $byId[(int)$t['id']] = $t;
-    $actions = json_decode($t['actions'], true);
+    $raw = (string)$t['actions'];
+    assertTrue(strpos($raw, 'smarti_should_show_feedback_btns') === false, "no SmartiMenu event in #{$t['id']}");
+    assertTrue(strpos($raw, 'smarti_record_menu_event') === false, "no SmartiMenu record event in #{$t['id']}");
+    assertTrue(!preg_match('/\b(?:взлом|кряк|crack|keygen|кейген|генератор ключей)\b/iu', $raw), "no forbidden words in #{$t['id']}");
+
+    $actions = json_decode($raw, true);
     assertTrue(is_array($actions) && count($actions) > 0, "trigger #{$t['id']} has valid actions JSON");
 
-    // Every menu/feedback trigger except ai_reply_feedback must start with pdGate
     if ($t['name'] !== 'ИИ · Показать ответ с кнопками оценки') {
         assertEq($actions[0]['_id'] ?? '', 'pdGate', "trigger #{$t['id']} ({$t['name']}) starts with pdGate");
     }
 
     foreach ($actions as $a) {
-        if (($a['type'] ?? '') === 'text' && !empty($a['content']['quick_replies'])) {
-            foreach ($a['content']['quick_replies'] as $qr) {
+        if (($a['type'] ?? '') === 'text') {
+            $txt = (string)($a['content']['text'] ?? '');
+            // Check all URLs point only to smartdiag.rf or docs.smartdiag.rf
+            if (preg_match_all('/https?:\/\/[^\s\)]+/u', $txt, $m)) {
+                foreach ($m[0] as $u) {
+                    assertTrue(
+                        (bool)preg_match('/^https:\/\/(?:docs\.)?смартдиаг\.рф\//u', $u),
+                        "unexpected URL in #{$t['id']}: {$u}"
+                    );
+                }
+            }
+            $qrs = $a['content']['quick_replies'] ?? [];
+            assertTrue(count($qrs) <= 7, "at most 7 buttons on screen in #{$t['id']} ({$t['name']})");
+            foreach ($qrs as $qr) {
                 $label = (string)($qr['content']['name'] ?? '');
                 $payload = (string)($qr['content']['payload'] ?? '');
-                assertTrue(mb_strlen($label, 'UTF-8') <= 32, "button label <= 32 chars: {$label}");
-                assertTrue((int)$payload > 0, "button payload is valid trigger ID: {$label} -> {$payload}");
-                // Telegram callback_data format: trigger__<16hex>__<16hex>__<msgId>
+                assertTrue(mb_strlen($label, 'UTF-8') <= 32, "button label <= 32 chars in #{$t['id']}: {$label}");
+                assertTrue((int)$payload > 0, "button payload valid trigger ID: {$label} -> {$payload}");
+                // Telegram callback_data limit is 64 bytes
                 $cb = 'trigger__' . substr(md5($payload), 0, 16) . '__' . substr(md5($qr['_id']), 0, 16) . '__9999999';
                 assertTrue(strlen($cb) <= 64, "Telegram callback_data <= 64 bytes: {$cb}");
-                // Simulate MAX inline_keyboard JSON encoding
+                // MAX inline_keyboard JSON encoding
                 $maxBtn = json_encode(['text' => $label, 'type' => 'callback', 'payload' => $cb], JSON_UNESCAPED_UNICODE);
-                assertTrue($maxBtn !== false && is_array(json_decode($maxBtn, true)), "MAX button JSON valid for {$label}");
+                assertTrue($maxBtn !== false && is_array(json_decode($maxBtn, true)), "MAX JSON valid for {$label}");
             }
         }
     }
 }
 
-// 3. Entry triggers (#2087, #2038, #2166, #2031) wired properly
-foreach ([2087, 2038, 2166, 2031] as $tid) {
+// 3. Entry triggers (#2087, #2038, #2166, #2031) & native regex condition checks
+foreach ([2087, 2038, 2166] as $tid) {
     $st = $db->prepare('SELECT actions FROM lh_generic_bot_trigger WHERE id = :id');
     $st->execute([':id' => $tid]);
     $acts = json_decode((string)$st->fetchColumn(), true);
-    assertTrue(is_array($acts), "entry trigger #{$tid} valid JSON");
-    if ($tid === 2031) {
-        $hasCheck = false;
-        foreach ($acts as $a) {
-            if (($a['_id'] ?? '') === 'sdAiFeedbackCheck') {
-                $hasCheck = true;
-            }
+    $found = false;
+    foreach ($acts as $a) {
+        if (($a['type'] ?? '') === 'text' && count($a['content']['quick_replies'] ?? []) === 6) {
+            $found = true;
         }
-        assertTrue($hasCheck, 'trigger #2031 contains sdAiFeedbackCheck');
-    } else {
-        $hasButtons = false;
-        foreach ($acts as $a) {
-            if (($a['type'] ?? '') === 'text' && count($a['content']['quick_replies'] ?? []) === 5) {
-                $hasButtons = true;
-            }
-        }
-        assertTrue($hasButtons, "entry trigger #{$tid} has 5 main menu quick_replies");
+    }
+    assertTrue($found, "entry trigger #{$tid} has 6 main menu p1 buttons");
+}
+
+$st = $db->prepare('SELECT actions FROM lh_generic_bot_trigger WHERE id = 2031');
+$st->execute();
+$aiActs = json_decode((string)$st->fetchColumn(), true);
+$checkAction = null;
+foreach ($aiActs as $a) {
+    if (($a['_id'] ?? '') === 'sdAiFeedbackCheck') {
+        $checkAction = $a;
     }
 }
+assertTrue($checkAction !== null, 'trigger #2031 has native sdAiFeedbackCheck');
+assertEq(count($checkAction['content']['conditions'] ?? []), 4, 'sdAiFeedbackCheck has 4 AND conditions');
 
-// 4. Isolated DB transaction: test smarti_should_show_feedback_btns and smarti_record_menu_event
-$db->beginTransaction();
-try {
-    $chat = new erLhcoreClassModelChat();
-    $chat->nick = 'Test Menu';
-    $chat->dep_id = 1;
-    $chat->gbot_id = $botId;
-    $chat->status = erLhcoreClassModelChat::STATUS_BOT_CHAT;
-    $chat->time = time();
-    $chat->iwh_id = 0;
-    $chat->theme_id = 10;
-    $chat->chat_variables = json_encode(['pd_consent' => '1']);
-    $chat->saveThis();
+$subPattern = $checkAction['content']['conditions'][2]['content']['val'];
+$shortQPattern = $checkAction['content']['conditions'][3]['content']['val'];
 
-    $botMsg = new erLhcoreClassModelmsg();
-    $botMsg->chat_id = $chat->id;
-    $botMsg->user_id = -2;
-    $botMsg->time = time();
-    $botMsg->msg = 'Тестовый ответ меню с инструкцией https://docs.смартдиаг.рф/installation/elm/';
-    $botMsg->saveThis();
+// Exercise LHC's exact checkPresenceMessage matcher
+$match = fn(string $pat, string $msg) => erLhcoreClassGenericBotWorkflow::checkPresenceMessage([
+    'pattern' => $pat,
+    'msg' => $msg,
+    'words_typo' => 0,
+])['found'];
 
-    $userMsg = new erLhcoreClassModelmsg();
-    $userMsg->chat_id = $chat->id;
-    $userMsg->user_id = 0;
-    $userMsg->time = time();
-    $userMsg->msg = '👎 Ответ не помог';
-    $userMsg->saveThis();
+// Long substantive answer -> matches sub, does NOT match shortQ
+$longMsg = str_repeat('Проверьте подключение адаптера к разъёму OBD и включите зажигание автомобиля. ', 3);
+assertTrue($match($subPattern, $longMsg) && !$match($shortQPattern, $longMsg), 'long answer triggers feedback buttons');
 
-    // Long answer should show feedback buttons
-    $r1 = SmartiMenu::handle([
-        'render' => 'smarti_should_show_feedback_btns',
-        'chat' => $chat,
-        'replace_array' => ['{content_1}' => str_repeat('Подробная инструкция по настройке адаптера. ', 4)],
-    ]);
-    assertEq($r1['validation_result'], 'valid', 'long AI reply shows feedback buttons');
+// Short answer with link -> matches sub, does NOT match shortQ
+$linkMsg = 'Подробнее: https://смартдиаг.рф/subscriptions';
+assertTrue($match($subPattern, $linkMsg) && !$match($shortQPattern, $linkMsg), 'link answer triggers feedback buttons');
 
-    // Short clarifying question must NOT show feedback buttons
-    $r2 = SmartiMenu::handle([
-        'render' => 'smarti_should_show_feedback_btns',
-        'chat' => $chat,
-        'replace_array' => ['{content_1}' => 'Какая у вас программа?'],
-    ]);
-    assertEq($r2['validation_result'], '', 'short clarifying question hides feedback buttons');
+// Short clarifying question -> matches shortQ (suppressed)
+$qMsg = 'Как называется приложение в разделе «О программе»?';
+assertTrue(!$match($subPattern, $qMsg) || $match($shortQPattern, $qMsg), 'short clarifying question suppresses feedback buttons');
 
-    // When sd_order_pending=1 must NOT show feedback buttons
-    $chat->chat_variables = json_encode(['pd_consent' => '1', 'sd_order_pending' => '1']);
-    unset($chat->chat_variables_array);
-    $r3 = SmartiMenu::handle([
-        'render' => 'smarti_should_show_feedback_btns',
-        'chat' => $chat,
-        'replace_array' => ['{content_1}' => str_repeat('Текст про заказ и оплату. ', 6)],
-    ]);
-    assertEq($r3['validation_result'], '', 'sd_order_pending=1 hides feedback buttons');
+// Short plain acknowledgement -> does NOT match sub (suppressed)
+$ackMsg = 'Ожидайте, пожалуйста.';
+assertTrue(!$match($subPattern, $ackMsg), 'short ack suppresses feedback buttons');
 
-    // Record leaf event then auto not_helped -> detects source=menu and topic=docs_dz
-    $chat->chat_variables = json_encode(['pd_consent' => '1', 'sd_menu_pending_event' => 'leaf:docs_dz']);
-    unset($chat->chat_variables_array);
-    $chat->updateThis(['update' => ['chat_variables']]);
-    $rec1 = SmartiMenu::handle(['render' => 'smarti_record_menu_event', 'chat' => $chat]);
-    assertEq($rec1['validation_result'], 'valid', 'leaf event recorded');
-
-    $chat->chat_variables_array['sd_menu_pending_event'] = 'not_helped:auto';
-    $chat->chat_variables = json_encode($chat->chat_variables_array);
-    $chat->updateThis(['update' => ['chat_variables']]);
-    $rec2 = SmartiMenu::handle(['render' => 'smarti_record_menu_event', 'chat' => $chat]);
-    assertEq($rec2['validation_result'], 'valid', 'not_helped:auto recorded');
-
-    $st = $db->prepare('SELECT meta_msg FROM lh_msg WHERE id = :id');
-    $st->execute([':id' => $userMsg->id]);
-    $meta = json_decode((string)$st->fetchColumn(), true);
-    assertEq($meta['content']['sd_menu_feedback']['outcome'] ?? '', 'not_helped', 'meta outcome saved');
-    assertEq($meta['content']['sd_menu_feedback']['source'] ?? '', 'menu', 'auto-detected source=menu');
-    assertEq($meta['content']['sd_menu_feedback']['topic'] ?? '', 'docs_dz', 'auto-detected topic=docs_dz');
-    assertEq((int)($meta['content']['sd_menu_feedback']['ref_msg_id'] ?? 0), (int)$botMsg->id, 'ref_msg_id matches last bot msg');
-
-    // OzReply department 6 is strictly excluded
-    $ozChat = new erLhcoreClassModelChat();
-    $ozChat->dep_id = 6;
-    $ozChat->gbot_id = $botId;
-    $ozChat->theme_id = 15;
-    $rOz = SmartiMenu::handle([
-        'render' => 'smarti_should_show_feedback_btns',
-        'chat' => $ozChat,
-        'replace_array' => ['{content_1}' => str_repeat('OzReply message. ', 10)],
-    ]);
-    assertEq($rOz['validation_result'], '', 'OzReply dep 6 excluded');
-
-    $db->rollback();
-} catch (\Throwable $e) {
-    $db->rollback();
-    throw $e;
-}
-
-echo "SmartiMenuTest OK\n";
+echo "SmartiMenuTest (100% native) OK\n";

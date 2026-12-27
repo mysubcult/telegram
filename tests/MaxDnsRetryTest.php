@@ -75,17 +75,33 @@ $run = static function ($first, $second = null, $patch = [], $api = 85, $host = 
     return $response;
 };
 
+$slept = [];
+Retry::setSleeper(static function (int $seconds) use (&$slept): void {
+    $slept[] = $seconds;
+});
+
 $dns = [0, '', 'Resolving timed out after 5001 milliseconds'];
 $success = [200, '{"message":{"body":{"mid":"synthetic-mid"}}}'];
 $result = $run($dns, $success);
-expectRetry(count($requests) === 2 && $requests[0] === $requests[1], 'Payload or URL changed');
+expectRetry(count($requests) === 2 && $requests[0] === $requests[1] && $slept === [], 'Payload or URL changed or DNS retry slept');
 expectRetry($result['id'] === 'success' && json_decode($result['content_raw'], true)['message']['body']['mid'] === 'synthetic-mid', 'Lost MAX message id');
 $failed = $run($dns, $dns);
 expectRetry(count($requests) === 2 && $failed['http_error'] === $dns[2], 'Keep final error, never try a third time');
+
+$slept = [];
+$rateRes = $run([429, '{"code":"too.many.requests"}'], $success);
+expectRetry(count($requests) === 2 && $slept === [1] && $requests[0] === $requests[1], '429 retry must sleep 1s and preserve payload/URL');
+expectRetry($rateRes['id'] === 'success' && json_decode($rateRes['content_raw'], true)['message']['body']['mid'] === 'synthetic-mid', 'Lost MAX message id after 429 retry');
+
+$slept = [];
+$rateFailed = $run([429, ''], [429, '']);
+expectRetry(count($requests) === 2 && $slept === [1] && $rateFailed['http_code'] === 429, 'Repeated 429 must stop at 2 attempts');
+
+$slept = [];
 foreach ([$success, [0, '', 'Operation timed out after 5001 milliseconds'], [0, '', 'Connection timed out'],
-          [0, '{}', $dns[2]], [403, '', $dns[2]], [429, ''], [500, '']] as $answer) {
+          [0, '{}', $dns[2]], [403, '', $dns[2]], [500, '']] as $answer) {
     $run($answer);
-    expectRetry(count($requests) === 1, 'Unsafe retry');
+    expectRetry(count($requests) === 1 && $slept === [], 'Unsafe retry');
 }
 foreach ([['id' => 'other'], ['suburl' => '/uploads'], ['split_into_parts' => true],
           ['polling_n_times' => 2], ['body_raw' => '{"attachments":[]}']] as $patch) {
@@ -93,4 +109,5 @@ foreach ([['id' => 'other'], ['suburl' => '/uploads'], ['split_into_parts' => tr
 }
 $run($dns, null, [], 12);
 $run($dns, null, [], 85, 'https://example.invalid');
-echo "MAX DNS retry checks passed.\n";
+Retry::setSleeper(null);
+echo "MAX DNS and 429 retry checks passed.\n";

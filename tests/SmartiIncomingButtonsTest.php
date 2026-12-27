@@ -86,7 +86,17 @@ function restoreServerKeys(array $saved): void {
     }
 }
 
+$seenDedupKeys = [];
+SmartiIncomingButtons::setClickDedupClaimer(static function (string $key, int $ttl) use (&$seenDedupKeys): bool {
+    if (isset($seenDedupKeys[$key])) {
+        return false;
+    }
+    $seenDedupKeys[$key] = $ttl;
+    return true;
+});
+
 foreach ($webhooks as $id=>$wh) {
+    $seenDedupKeys = [];
     $savedHeaders = applyMatchingHeaderCond($wh);
     $remote = 80000+$id;
     $mid = $id === 11 ? 123 : 'mid.fixture';
@@ -137,10 +147,13 @@ foreach ($webhooks as $id=>$wh) {
     ensureButton($altFiltered !== $wh && empty($wh->conditions_array['messages']) && $altData['messages'] === [],
         'Stale callback not consumed locally for alternate vid format');
     $updVid->execute(['mismatched_vid_value', $visitor->id]);
+    $seenDedupKeys = [];
     unchangedButton($wh, $old, 'Mismatched vid must not swallow historical callback');
     $updVid->execute([$id === 11 ? $signedVid : $legacyVid, $visitor->id]);
 
+    $seenDedupKeys = [];
     unchangedButton($wh, fixtureData($id,$stale,$mid,$remote+1), 'Different remote chat affected');
+    $seenDedupKeys = [];
     unchangedButton($wh, fixtureData($id,$stale,'other-mid',$remote), 'Different remote message affected');
     unchangedButton($wh, fixtureData($id,'other_action',$mid,$remote), 'Nontrigger callback affected');
     unchangedButton($wh, fixtureData($id,'trigger__incomplete',$mid,$remote), 'Malformed callback affected');
@@ -155,11 +168,14 @@ foreach ($webhooks as $id=>$wh) {
         unchangedButton($locked,$old,"Failed $key bypassed");
     }
     $db->exec('UPDATE lh_chat SET gbot_id=120 WHERE id='.(int)$chat->id);
+    $seenDedupKeys = [];
     unchangedButton($wh,$old,'Other bot affected');
     $db->exec('UPDATE lh_chat SET status=0, gbot_id=121 WHERE id='.(int)$chat->id);
+    $seenDedupKeys = [];
     unchangedButton($wh,$old,'Open chat affected');
     $db->exec('UPDATE lh_chat SET status=2 WHERE id='.(int)$chat->id);
 
+    $seenDedupKeys = [];
     unchangedButton($wh,$valid,'Current consent button affected');
     ensureButton(erLhcoreClassChatWebhookIncoming::processMessage($wh,$valid,$valid,true)['type'] === 'button',
         'Live conditions do not recognize valid callback');
@@ -181,6 +197,7 @@ foreach ($webhooks as $id=>$wh) {
     $db->prepare('INSERT INTO lh_chat_incoming(chat_id,incoming_id,chat_external_id,payload,utime)
         VALUES (?,?,?,"{}",0)')->execute([$openChat->id, $id, $openRemote]);
     $consentClick = fixtureData($id, 'trigger__' . $current . '__' . $msg->id, $mid, $openRemote);
+    $seenDedupKeys = [];
     [$cFiltered, $cData] = fixtureDispatch($wh, $consentClick);
     ensureButton($cFiltered !== $wh && empty($wh->conditions_array['messages']) && $cData['messages'] === [],
         'Duplicate consent click on active chat with pd_consent=1 was not absorbed');
@@ -189,8 +206,36 @@ foreach ($webhooks as $id=>$wh) {
     // Open chat with pd_consent=0 must still let the consent click pass through.
     $openChat->chat_variables = '{"pd_consent":"0"}';
     $openChat->updateThis(['update' => ['chat_variables']]);
+    $seenDedupKeys = [];
     unchangedButton($wh, $consentClick, 'Consent click blocked while pd_consent=0 in active chat');
     SmartiIncomingButtons::releaseLocks();
+
+    // Rapid double/triple tap dedup on active chat menu message (same or different button on same remoteMessage).
+    $seenDedupKeys = [];
+    $menu1 = fixtureData($id, 'trigger__' . substr(md5('2381'),0,16) . '__' . substr(md5('Menu1'),0,16) . '__' . $msg->id, $mid, $openRemote);
+    $menu2 = fixtureData($id, 'trigger__' . substr(md5('2384'),0,16) . '__' . substr(md5('Menu2'),0,16) . '__' . $msg->id, $mid, $openRemote);
+    $nextMsg = fixtureData($id, 'trigger__' . substr(md5('2381'),0,16) . '__' . substr(md5('Menu1'),0,16) . '__' . $msg->id, $id === 11 ? 456 : 'mid.next', $openRemote);
+    unchangedButton($wh, $menu1, 'First tap on active-chat menu message must pass through');
+    [$dupFiltered, $dupData] = fixtureDispatch($wh, $menu1);
+    ensureButton($dupFiltered !== $wh && $dupData['messages'] === [], 'Immediate repeat tap on same message must be swallowed');
+    [$dup2Filtered, $dup2Data] = fixtureDispatch($wh, $menu2);
+    ensureButton($dup2Filtered !== $wh && $dup2Data['messages'] === [], 'Immediate tap on another button of same message must be swallowed');
+    unchangedButton($wh, $nextMsg, 'Tap on a different remote message must pass through');
+
+    // Redis error must fail open so valid clicks are never dropped.
+    SmartiIncomingButtons::setClickDedupClaimer(static function () {
+        throw new RuntimeException('redis down');
+    });
+    unchangedButton($wh, $menu1, 'Click dedup must fail open when Redis throws');
+    SmartiIncomingButtons::setClickDedupClaimer(static function (string $key, int $ttl) use (&$seenDedupKeys): bool {
+        if (isset($seenDedupKeys[$key])) {
+            return false;
+        }
+        $seenDedupKeys[$key] = $ttl;
+        return true;
+    });
+
     restoreServerKeys($savedHeaders);
 }
-echo "OK — stale Telegram/MAX callbacks preserved chat, consent and history; valid consent, duplicate active consent and unrelated inputs passed\n";
+SmartiIncomingButtons::setClickDedupClaimer(null);
+echo "OK — stale Telegram/MAX callbacks preserved chat, consent and history; valid consent, duplicate active consent, rapid-tap dedup, fail-open and unrelated inputs passed\n";

@@ -2,10 +2,26 @@
 
 namespace LiveHelperChatExtension\lhctelegram\providers;
 
-/** One native retry for a MAX text message that could not reach DNS resolution. */
+/** One native retry for a MAX text message that hit DNS resolution timeout or HTTP 429 rate limiting. */
 final class MaxDnsRetry
 {
     private const TRACE = '_max_dns_retry';
+    /** @var callable|null */
+    private static $sleeper = null;
+
+    public static function setSleeper(?callable $sleeper): void
+    {
+        self::$sleeper = $sleeper;
+    }
+
+    private static function waitSeconds(int $seconds): void
+    {
+        if (self::$sleeper !== null) {
+            (self::$sleeper)($seconds);
+            return;
+        }
+        sleep($seconds);
+    }
 
     public static function beforeRequest($event)
     {
@@ -46,17 +62,26 @@ final class MaxDnsRetry
         // A generic timeout, even with HTTP 0, may follow a successful delivery.
         $cfg = SmartiConfig::maxDnsRetry();
         if ($trace === null || $trace->attempts !== 1 || $trace->customer === null
-            || (int)$event['restapi']->id !== (int)$cfg['rest_api_id'] || (int)($response['http_code'] ?? -1) !== 0
-            || (string)($response['content_raw'] ?? '') !== ''
-            || !preg_match('/\AResolving timed out after [0-9]+ milliseconds\z/', (string)($response['http_error'] ?? ''))) {
+            || (int)$event['restapi']->id !== (int)$cfg['rest_api_id']) {
+            return;
+        }
+        $httpCode = (int)($response['http_code'] ?? -1);
+        $isDnsTimeout = $httpCode === 0
+            && (string)($response['content_raw'] ?? '') === ''
+            && preg_match('/\AResolving timed out after [0-9]+ milliseconds\z/', (string)($response['http_error'] ?? ''));
+        $isRateLimit = $httpCode === 429;
+        if (!$isDnsTimeout && !$isRateLimit) {
             return;
         }
         $customer = $trace->customer;
         $trace->customer = null;
+        if ($isRateLimit) {
+            self::waitSeconds(1);
+        }
         // The native handler uses the final response for both message ID and warning.
         $response = \erLhcoreClassGenericBotActionRestapi::makeRequest(
             $event['restapi']->configuration_array['host'], $event['method'], $customer
         );
-        syslog(LOG_INFO, 'max-rest-dns-retry http=' . (int)($response['http_code'] ?? 0));
+        syslog(LOG_INFO, ($isRateLimit ? 'max-rest-429-retry' : 'max-rest-dns-retry') . ' http=' . (int)($response['http_code'] ?? 0));
     }
 }

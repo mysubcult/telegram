@@ -12,6 +12,49 @@ class SmartiIncomingButtons
     /** @var string[] */
     private static array $heldLocks = [];
     private static bool $shutdownRegistered = false;
+    /** @var callable|null */
+    private static $clickDedupClaimer = null;
+
+    public static function setClickDedupClaimer(?callable $claimer): void
+    {
+        self::$clickDedupClaimer = $claimer;
+    }
+
+    private static function claimMessageClick(int $webhookId, string $remoteChat, string $remoteMessage, int $ttl = 8): bool
+    {
+        $instance = class_exists('erLhcoreClassInstance') ? (\erLhcoreClassInstance::$instanceChat->id ?? null) : null;
+        $prefix = $instance ? 'lhctelegram:btn_click:v1:' . (int)$instance : 'lhctelegram:btn_click:v1';
+        $key = $prefix . ':' . $webhookId . ':' . $remoteChat . ':' . $remoteMessage;
+
+        if (self::$clickDedupClaimer !== null) {
+            try {
+                return (bool)(self::$clickDedupClaimer)($key, $ttl);
+            } catch (\Throwable $e) {
+                return true;
+            }
+        }
+
+        if (!class_exists('erLhcoreClassRedis')) {
+            return true;
+        }
+        try {
+            $res = \erLhcoreClassRedis::instance()->eval(
+                "return redis.call('SET', KEYS[1], '1', 'NX', 'EX', ARGV[1]) and 1 or 0",
+                [$key],
+                [$ttl]
+            );
+            return (int)$res === 1;
+        } catch (\Throwable $e) {
+            return true;
+        }
+    }
+
+    private static function swallowEvent(array &$params, $webhook, array $conditions): void
+    {
+        $params['data']['messages'] = [];
+        $params['webhook'] = clone $webhook;
+        $params['webhook']->conditions_array = array_merge($conditions, ['messages' => 'messages', 'message_direct' => false]);
+    }
 
     public static function releaseLocks(): void
     {
@@ -92,9 +135,7 @@ class SmartiIncomingButtons
             if ($varsJson !== false && $varsJson !== null) {
                 $vars = json_decode((string)$varsJson, true);
                 if (is_array($vars) && (string)($vars['pd_consent'] ?? '') === '1') {
-                    $params['data']['messages'] = [];
-                    $params['webhook'] = clone $webhook;
-                    $params['webhook']->conditions_array = array_merge($conditions, ['messages' => 'messages', 'message_direct' => false]);
+                    self::swallowEvent($params, $webhook, $conditions);
                     return;
                 }
             }
@@ -123,14 +164,17 @@ class SmartiIncomingButtons
             ':vid_legacy' => $vidLegacy,
         ]);
         $meta = json_decode((string)$stmt->fetchColumn(), true);
-        if (!isset($meta['content']['quick_replies']) || (string)($meta['iwh_msg_id'] ?? '') !== (string)$remoteMessage
-            || Workflow::getClickPayload($meta, $parts[1], ['payload_hash' => $parts[2]]) !== null) {
+        if (isset($meta['content']['quick_replies']) && (string)($meta['iwh_msg_id'] ?? '') === (string)$remoteMessage
+            && Workflow::getClickPayload($meta, $parts[1], ['payload_hash' => $parts[2]]) === null) {
+            // processEvent accepts an empty batch after its normal request checks and before creating a chat.
+            self::swallowEvent($params, $webhook, $conditions);
             return;
         }
 
-        // processEvent accepts an empty batch after its normal request checks and before creating a chat.
-        $params['data']['messages'] = [];
-        $params['webhook'] = clone $webhook;
-        $params['webhook']->conditions_array = array_merge($conditions, ['messages' => 'messages', 'message_direct' => false]);
+        // Deduplicate rapid double/triple taps on the same inline keyboard message while the client hides the keyboard.
+        if (!self::claimMessageClick((int)$webhook->id, (string)$remoteChat, (string)$remoteMessage)) {
+            self::swallowEvent($params, $webhook, $conditions);
+            return;
+        }
     }
 }

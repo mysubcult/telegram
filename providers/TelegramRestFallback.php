@@ -12,6 +12,23 @@ final class TelegramRestFallback
 {
     private const TRACE = '_telegram_plain_fallback';
     private const PRECONNECT_ERROR_RE = '/\A(?:Failed to connect to api\.telegram\.org\b|Resolving timed out\b|Connection timed out\b)/i';
+    private const MAX_RETRY_AFTER_SECONDS = 5;
+    /** @var callable|null */
+    private static $sleeper = null;
+
+    public static function setSleeper(?callable $sleeper): void
+    {
+        self::$sleeper = $sleeper;
+    }
+
+    private static function waitSeconds(int $seconds): void
+    {
+        if (self::$sleeper !== null) {
+            (self::$sleeper)($seconds);
+            return;
+        }
+        sleep($seconds);
+    }
 
     public static function beforeRequest($event)
     {
@@ -20,6 +37,7 @@ final class TelegramRestFallback
             $event['method'][self::TRACE] = (object)[
                 'used' => false,
                 'connectRetried' => false,
+                'rateLimitRetried' => false,
                 'request' => null,
                 'customer' => null,
                 'url' => '',
@@ -63,7 +81,27 @@ final class TelegramRestFallback
             syslog(LOG_INFO, 'telegram-rest-connect-retry http=' . (int)($response['http_code'] ?? 0));
         }
 
-        // 2. Plain-text fallback only when Telegram explicitly rejects HTML entities.
+        // 2. Safe single retry on HTTP 429 when Telegram provides a bounded parameters.retry_after (1..5s).
+        if (!$trace->rateLimitRetried && !$trace->used && (int)($response['http_code'] ?? 0) === 429) {
+            $error = json_decode((string)($response['content_raw'] ?? ''), true);
+            $retryAfter = is_array($error) && isset($error['parameters']['retry_after']) && is_numeric($error['parameters']['retry_after'])
+                ? (int)$error['parameters']['retry_after']
+                : 0;
+            if (is_array($error)
+                && ($error['ok'] ?? null) === false
+                && (int)($error['error_code'] ?? 0) === 429
+                && $retryAfter >= 1
+                && $retryAfter <= self::MAX_RETRY_AFTER_SECONDS) {
+                $trace->rateLimitRetried = true;
+                self::waitSeconds($retryAfter);
+                $response = \erLhcoreClassGenericBotActionRestapi::makeRequest(
+                    $event['restapi']->configuration_array['host'], $event['method'], $trace->customer
+                );
+                syslog(LOG_INFO, 'telegram-rest-429-retry wait=' . $retryAfter . ' http=' . (int)($response['http_code'] ?? 0));
+            }
+        }
+
+        // 3. Plain-text fallback only when Telegram explicitly rejects HTML entities.
         if ($trace->used || (int)($response['http_code'] ?? 0) !== 400) {
             return;
         }

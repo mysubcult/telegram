@@ -155,4 +155,53 @@ Fallback::afterRequest($event);
 expectFallback(count($requests) === 3 && $resp['http_code'] === 200 && !isset($requests[2]['body']['parse_mode']),
     'Pre-connect retry followed by HTML rejection must fall back cleanly to plain text');
 
-echo "PASS: native Telegram HTML rejection retries once with original plain text; pre-connect timeouts retry once safely; successful, denied, rate-limited, post-connect timeout and media requests are not duplicated\n";
+$slept = [];
+Fallback::setSleeper(static function (int $seconds) use (&$slept): void {
+    $slept[] = $seconds;
+});
+
+$result = $run($parseError, [429, ['ok' => false, 'error_code' => 429, 'description' => 'Too Many Requests', 'parameters' => ['retry_after' => 2]]]);
+expectFallback(count($requests) === 2 && $result['http_code'] === 429 && !isset($result['id']) && $slept === [],
+    'Failed plain-text fallback returning 429 must remain a final failure, without a third attempt or sleep');
+
+// Bounded HTTP 429 retry honoring parameters.retry_after (1..5s).
+$slept = [];
+$rateLimit2 = [429, ['ok' => false, 'error_code' => 429, 'description' => 'Too Many Requests', 'parameters' => ['retry_after' => 2]]];
+$result = $run($rateLimit2, $success);
+expectFallback(count($requests) === 2 && $slept === [2] && $result['http_code'] === 200 && $result['id'] === 'success',
+    '429 with retry_after=2 must sleep 2s, retry once and succeed');
+expectFallback(($requests[1]['body']['parse_mode'] ?? '') === 'HTML',
+    '429 retry must preserve HTML mode and buttons');
+
+$slept = [];
+$failedTwice429 = $run($rateLimit2, $rateLimit2);
+expectFallback(count($requests) === 2 && $slept === [2] && $failedTwice429['http_code'] === 429,
+    'Repeated 429 must stop after 2 attempts');
+
+$slept = [];
+$overCap429 = $run([429, ['ok' => false, 'error_code' => 429, 'description' => 'Too Many Requests', 'parameters' => ['retry_after' => 30]]]);
+expectFallback(count($requests) === 1 && $slept === [] && $overCap429['http_code'] === 429,
+    '429 with retry_after > 5 must not sleep or retry');
+
+// 429 retry succeeded with HTTP 400 entity error -> plain-text fallback still runs once (3 requests total).
+$requests = [];
+$slept = [];
+$answers = [
+    [429, ['ok' => false, 'error_code' => 429, 'description' => 'Too Many Requests', 'parameters' => ['retry_after' => 1]]],
+    $parseError,
+    $success,
+];
+$rest->id = 12;
+$current = $method;
+$params = ['msg_text_direct' => $source];
+$event = ['restapi' => $rest, 'method' => &$current, 'chat' => $chat, 'params' => $params];
+Fallback::beforeRequest($event);
+$customer = ['rest_api' => $rest, 'chat' => $chat, 'action' => ['content' => ['attr_options' => []]], 'rest_api_method_params' => [], 'params' => $params];
+$resp429 = erLhcoreClassGenericBotActionRestapi::makeRequest('https://api.telegram.org', $current, $customer);
+$event['response'] =& $resp429;
+Fallback::afterRequest($event);
+expectFallback(count($requests) === 3 && $slept === [1] && $resp429['http_code'] === 200 && !isset($requests[2]['body']['parse_mode']),
+    '429 retry followed by HTML rejection must fall back cleanly to plain text');
+
+Fallback::setSleeper(null);
+echo "PASS: native Telegram HTML rejection retries once with original plain text; pre-connect timeouts and bounded 429 retry_after retry once safely; successful, denied, unbounded 429, post-connect timeout and media requests are not duplicated\n";

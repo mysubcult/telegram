@@ -10,6 +10,7 @@ require_once 'lib/vendor/autoload.php';
 require_once 'ezcomponents/Base/src/base.php';
 spl_autoload_register(['ezcBase', 'autoload'], true, false);
 erLhcoreClassSystem::init();
+erLhcoreClassSystem::instance()->SiteDir = dirname(__DIR__, 3) . '/';
 ezcBaseInit::setCallback('ezcInitDatabaseInstance', 'erLhcoreClassLazyDatabaseConfiguration');
 require_once 'extension/lhctelegram/bootstrap/bootstrap.php';
 
@@ -166,3 +167,80 @@ $r3 = \LiveHelperChatExtension\lhctelegram\providers\SmartiConsent::checkPriorCo
 expectConsent(($r3['validation_result'] ?? '') === '', 'OzReply must not inherit consent');
 
 echo "PASS: prior consent inheritance checks doc revision, online_user_id, and department scope\n";
+
+// Pending menu trigger replay after consent (group 280)
+$db->prepare('INSERT INTO lh_generic_bot_trigger (id,bot_id,name,actions,group_id,`default`,default_always,default_unknown) VALUES(?,?,?,?,280,0,0,0)')
+    ->execute([2381, 121, 'Menu Sub', json_encode([
+        ['type' => 'text', 'content' => ['text' => 'SUBMENU_2381_OPENED', 'attr_options' => ['hide_on_next' => false]]]
+    ])]);
+$db->prepare('INSERT INTO lh_generic_bot_trigger (id,bot_id,name,actions,group_id,`default`,default_always,default_unknown) VALUES(?,?,?,?,280,0,0,0)')
+    ->execute([2374, 121, 'Main Menu', '[]']);
+
+// 1. Unconsented SmartDiag visitor clicks group-280 submenu trigger 2381 -> saved in pd_consent_trigger
+$mChat = new erLhcoreClassModelChat();
+$mChat->nick = 'Menu visitor';
+$mChat->time = time();
+$mChat->gbot_id = 121;
+$mChat->dep_id = 1;
+$mChat->status = erLhcoreClassModelChat::STATUS_BOT_CHAT;
+$mChat->hash = sha1(random_bytes(20));
+$mChat->chat_variables = '{}';
+$mChat->saveThis();
+
+\LiveHelperChatExtension\lhctelegram\providers\SmartiConsent::onTriggerClick([
+    'chat' => $mChat,
+    'payload' => '2381',
+    'button_payload' => ['payload' => '2381', 'name' => '🔑 Подписка и тест', 'no_name' => false],
+]);
+$mChatReloaded = erLhcoreClassModelChat::fetch($mChat->id, false);
+expectConsent(($mChatReloaded->chat_variables_array['pd_consent_trigger'] ?? '') === '2381', 'Expected pd_consent_trigger=2381');
+
+// 2. After consent is set, smarti_consent_replay clears pd_consent_trigger, runs 2381, and returns replayed
+$vars = $mChatReloaded->chat_variables_array;
+$vars['pd_consent'] = '1';
+$mChatReloaded->chat_variables_array = $vars;
+$mChatReloaded->chat_variables = json_encode($vars, JSON_UNESCAPED_UNICODE);
+$mChatReloaded->updateThis(['update' => ['chat_variables']]);
+
+$replay = \LiveHelperChatExtension\lhctelegram\providers\SmartiConsent::replayPendingTrigger([
+    'render' => 'smarti_consent_replay',
+    'chat' => $mChatReloaded,
+]);
+expectConsent(($replay['validation_result'] ?? '') === 'replayed', 'Expected validation_result=replayed');
+$mChatAfter = erLhcoreClassModelChat::fetch($mChat->id, false);
+expectConsent(!isset($mChatAfter->chat_variables_array['pd_consent_trigger']), 'Expected pd_consent_trigger cleared');
+$replayedMsg = erLhcoreClassModelmsg::findOne(['filter' => ['chat_id' => $mChat->id, 'user_id' => -2], 'sort' => 'id DESC']);
+expectConsent($replayedMsg && $replayedMsg->msg === 'SUBMENU_2381_OPENED', 'Expected submenu trigger 2381 message');
+
+// 3. Without pending trigger, smarti_consent_replay returns empty string (falls through to pdAgreeText)
+$replayEmpty = \LiveHelperChatExtension\lhctelegram\providers\SmartiConsent::replayPendingTrigger([
+    'render' => 'smarti_consent_replay',
+    'chat' => $mChatAfter,
+]);
+expectConsent(($replayEmpty['validation_result'] ?? '') === '', 'Expected empty result without pending trigger');
+
+// 4. Excluded triggers (2374, non-group-280 3000) and OzReply (dep_id=6) must NOT be saved
+foreach ([
+    [1, '2374'],
+    [1, '3000'],
+    [6, '2381'],
+] as [$depId, $tid]) {
+    $xChat = new erLhcoreClassModelChat();
+    $xChat->nick = 'Excluded visitor';
+    $xChat->time = time();
+    $xChat->gbot_id = 121;
+    $xChat->dep_id = $depId;
+    $xChat->status = erLhcoreClassModelChat::STATUS_BOT_CHAT;
+    $xChat->hash = sha1(random_bytes(20));
+    $xChat->chat_variables = '{}';
+    $xChat->saveThis();
+    \LiveHelperChatExtension\lhctelegram\providers\SmartiConsent::onTriggerClick([
+        'chat' => $xChat,
+        'payload' => $tid,
+        'button_payload' => ['payload' => $tid, 'name' => 'Test', 'no_name' => false],
+    ]);
+    $xReloaded = erLhcoreClassModelChat::fetch($xChat->id, false);
+    expectConsent(empty($xReloaded->chat_variables_array['pd_consent_trigger']), "Trigger {$tid} dep {$depId} must not be stored");
+}
+
+echo "PASS: pending menu trigger capture and replay work for group 280 and respect exclusions/OzReply scope\n";

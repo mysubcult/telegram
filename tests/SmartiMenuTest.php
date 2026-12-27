@@ -135,33 +135,25 @@ foreach ($aiActs as $a) {
     }
 }
 assertTrue($checkAction !== null, 'trigger #2031 has native sdAiFeedbackCheck');
-assertEq(count($checkAction['content']['conditions'] ?? []), 4, 'sdAiFeedbackCheck has 4 AND conditions');
+assertEq(count($checkAction['content']['conditions'] ?? []), 3, 'sdAiFeedbackCheck has 3 AND conditions');
+$condIds = array_column($checkAction['content']['conditions'], '_id');
+assertEq($condIds, ['sdAiFbNoOrder', 'sdAiFbNoPending', 'sdAiFbEligible'], 'sdAiFeedbackCheck checks order/pending/sd_feedback');
+assertEq($checkAction['content']['conditions'][2]['content']['attr'] ?? '', '{content_2}', 'sdAiFbEligible reads {content_2}');
+assertEq($checkAction['content']['conditions'][2]['content']['comp'] ?? '', 'eq', 'sdAiFbEligible uses eq');
+assertEq($checkAction['content']['conditions'][2]['content']['val'] ?? '', '1', 'sdAiFbEligible expects 1');
 
-$subPattern = $checkAction['content']['conditions'][2]['content']['val'];
-$shortQPattern = $checkAction['content']['conditions'][3]['content']['val'];
-
-// Exercise LHC's exact checkPresenceMessage matcher
-$match = fn(string $pat, string $msg) => erLhcoreClassGenericBotWorkflow::checkPresenceMessage([
-    'pattern' => $pat,
-    'msg' => $msg,
-    'words_typo' => 0,
-])['found'];
-
-// Long substantive answer -> matches sub, does NOT match shortQ
-$longMsg = str_repeat('Проверьте подключение адаптера к разъёму OBD и включите зажигание автомобиля. ', 3);
-assertTrue($match($subPattern, $longMsg) && !$match($shortQPattern, $longMsg), 'long answer triggers feedback buttons');
-
-// Short answer with link -> matches sub, does NOT match shortQ
-$linkMsg = 'Подробнее: https://смартдиаг.рф/subscriptions';
-assertTrue($match($subPattern, $linkMsg) && !$match($shortQPattern, $linkMsg), 'link answer triggers feedback buttons');
-
-// Short clarifying question -> matches shortQ (suppressed)
-$qMsg = 'Как называется приложение в разделе «О программе»?';
-assertTrue(!$match($subPattern, $qMsg) || $match($shortQPattern, $qMsg), 'short clarifying question suppresses feedback buttons');
-
-// Short plain acknowledgement -> does NOT match sub (suppressed)
-$ackMsg = 'Ожидайте, пожалуйста.';
-assertTrue(!$match($subPattern, $ackMsg), 'short ack suppresses feedback buttons');
+$stRest = $db->prepare('SELECT configuration FROM lh_generic_bot_rest_api WHERE id = 104');
+$stRest->execute();
+$restCfg = json_decode((string)$stRest->fetchColumn(), true);
+$fbMapped = 0;
+foreach ($restCfg['parameters'] ?? [] as $param) {
+    foreach ($param['output'] ?? [] as $out) {
+        if (($out['id'] ?? '') === 'temp1707816009806' && ($out['success_location_2'] ?? '') === 'sd_feedback') {
+            $fbMapped++;
+        }
+    }
+}
+assertEq($fbMapped, 2, 'REST 104 maps sd_feedback to success_location_2 in both methods');
 
 // 4. End-to-end DB-transactional simulation of pre-chat button click on #2166 (rolled back)
 $db->beginTransaction();

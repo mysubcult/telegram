@@ -6,6 +6,9 @@ class SmartiConsent
 {
     public const CURRENT_CONSENT_DOC = 'смартдиаг.рф/legal/consent ред. 12.11.2026';
 
+    private const MENU_GROUP_ID = 280;
+    private const SKIP_REPLAY_TRIGGERS = [2038, 2086, 2087, 2337, 2374];
+
     // LHC resolves the button before creating its visible visitor message. The trigger receives only its label.
     private static ?\WeakMap $clickLabels = null;
 
@@ -77,11 +80,84 @@ class SmartiConsent
         $button = $params['button_payload'] ?? null;
         $botId = SmartiConfig::botId();
         $consentId = SmartiConfig::consentTriggerId();
-        if ((int)$chat->gbot_id === $botId && (string)$params['payload'] === $consentId
+        $payload = (string)($params['payload'] ?? '');
+        if ((int)$chat->gbot_id === $botId && $payload === $consentId
             && (string)($button['payload'] ?? '') === $consentId && !empty($button['name']) && empty($button['no_name'])) {
             self::$clickLabels ??= new \WeakMap();
             self::$clickLabels[$chat] = trim($button['name']);
+            return;
         }
+
+        // Remember the clicked menu trigger so consenting immediately opens that section
+        // instead of showing the same main menu again.
+        if ((int)$chat->gbot_id !== $botId
+            || !in_array((int)$chat->dep_id, SmartiConfig::depIds(), true)
+            || in_array((int)$chat->theme_id, SmartiConfig::excludedThemeIds(), true)) {
+            return;
+        }
+        $vars = is_array($chat->chat_variables_array) ? $chat->chat_variables_array : [];
+        if (!empty($vars['pd_consent']) || !ctype_digit($payload)) {
+            return;
+        }
+        $targetId = (int)$payload;
+        if ($targetId <= 0 || in_array($targetId, self::SKIP_REPLAY_TRIGGERS, true)) {
+            return;
+        }
+        $target = \erLhcoreClassModelGenericBotTrigger::fetch($targetId);
+        if (!($target instanceof \erLhcoreClassModelGenericBotTrigger)
+            || (int)$target->bot_id !== $botId
+            || (int)$target->group_id !== self::MENU_GROUP_ID) {
+            return;
+        }
+        $vars['pd_consent_trigger'] = (string)$targetId;
+        $chat->chat_variables_array = $vars;
+        $chat->chat_variables = json_encode($vars, JSON_UNESCAPED_UNICODE);
+        if ((int)$chat->id > 0) {
+            $chat->updateThis(['update' => ['chat_variables']]);
+        }
+    }
+
+    public static function replayPendingTrigger($params)
+    {
+        if (($params['render'] ?? '') !== 'smarti_consent_replay') {
+            return;
+        }
+        $chat = $params['chat'] ?? null;
+        $botId = SmartiConfig::botId();
+        if (!is_object($chat)
+            || (int)$chat->gbot_id !== $botId
+            || !in_array((int)$chat->dep_id, SmartiConfig::depIds(), true)
+            || in_array((int)$chat->theme_id, SmartiConfig::excludedThemeIds(), true)) {
+            return ['status' => \erLhcoreClassChatEventDispatcher::STOP_WORKFLOW, 'validation_result' => ''];
+        }
+
+        $vars = is_array($chat->chat_variables_array) ? $chat->chat_variables_array : [];
+        $rawTarget = (string)($vars['pd_consent_trigger'] ?? '');
+        if ((string)($vars['pd_consent'] ?? '') !== '1' || $rawTarget === '' || !ctype_digit($rawTarget)) {
+            return ['status' => \erLhcoreClassChatEventDispatcher::STOP_WORKFLOW, 'validation_result' => ''];
+        }
+
+        $targetId = (int)$rawTarget;
+        // Clear before execution so any nested condition or error cannot loop.
+        unset($vars['pd_consent_trigger']);
+        $chat->chat_variables_array = $vars;
+        $chat->chat_variables = json_encode($vars, JSON_UNESCAPED_UNICODE);
+        if ((int)$chat->id > 0) {
+            $chat->updateThis(['update' => ['chat_variables']]);
+        }
+
+        if ($targetId <= 0 || in_array($targetId, self::SKIP_REPLAY_TRIGGERS, true)) {
+            return ['status' => \erLhcoreClassChatEventDispatcher::STOP_WORKFLOW, 'validation_result' => ''];
+        }
+        $target = \erLhcoreClassModelGenericBotTrigger::fetch($targetId);
+        if (!($target instanceof \erLhcoreClassModelGenericBotTrigger)
+            || (int)$target->bot_id !== $botId
+            || (int)$target->group_id !== self::MENU_GROUP_ID) {
+            return ['status' => \erLhcoreClassChatEventDispatcher::STOP_WORKFLOW, 'validation_result' => ''];
+        }
+
+        \erLhcoreClassGenericBotWorkflow::processTrigger($chat, $target, true);
+        return ['status' => \erLhcoreClassChatEventDispatcher::STOP_WORKFLOW, 'validation_result' => 'replayed'];
     }
 
     public static function beforeVisitorMessageSaved($params)

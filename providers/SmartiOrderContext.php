@@ -203,13 +203,21 @@ final class SmartiOrderContext
         } elseif (($res['activationStatus'] ?? null) === 'pending') {
             $parts[] = 'подписка: ожидает активации';
         }
+        $deliveryLabel = !empty($res['deliveryLabel']) && is_string($res['deliveryLabel'])
+            ? trim($res['deliveryLabel'])
+            : '';
+        $carrier = !empty($res['carrier']) && is_string($res['carrier'])
+            ? trim($res['carrier'])
+            : $deliveryLabel;
         if (($res['shipmentStatus'] ?? null) === 'done') {
             $ship = !empty($res['receivedAt']) ? "получен {$res['receivedAt']}" : ('отправлен' . (!empty($res['shippedAt']) ? " {$res['shippedAt']}" : ''));
-            if (!empty($res['carrier'])) $ship .= " ({$res['carrier']})";
+            if ($carrier !== '') $ship .= " ({$carrier})";
             if (!empty($res['trackNumber'])) $ship .= ", трек: {$res['trackNumber']}";
             $parts[] = "доставка: {$ship}";
         } elseif (($res['shipmentStatus'] ?? null) === 'pending') {
-            $parts[] = 'доставка: готовится к отправке';
+            $parts[] = 'доставка: готовится к отправке' . ($carrier !== '' ? " ({$carrier})" : '');
+        } elseif ($carrier !== '') {
+            $parts[] = "способ доставки: {$carrier}";
         }
         if (!empty($res['matchedOrdersCount']) && (int)$res['matchedOrdersCount'] > 1) {
             $parts[] = "показан последний из {$res['matchedOrdersCount']} заказов";

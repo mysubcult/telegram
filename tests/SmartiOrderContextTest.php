@@ -97,6 +97,8 @@ try {
                 'orderComment' => 'Продление прошлой подписки',
                 'isRenewalHint' => true,
                 'activationStatus' => 'pending',
+                'shipmentStatus' => 'pending',
+                'deliveryLabel' => 'Ozon Доставка',
             ];
         }
         return ['found' => false, 'source' => 'site'];
@@ -109,6 +111,13 @@ try {
     assertOrderCtx(str_contains($res['body'], 'группа прибора: Mucar BT200 / Ediag Mini / Thinkcar Pro'), 'Site deviceGroup missing');
     assertOrderCtx(str_contains($res['body'], 'серийник в заказе: 989140775450'), 'Site serial missing');
     assertOrderCtx(str_contains($res['body'], 'комментарий к заказу: Продление прошлой подписки') && str_contains($res['body'], '(указано продление)'), 'Site comment/renewal missing');
+    assertOrderCtx(str_contains($res['body'], 'доставка: готовится к отправке (Ozon Доставка)'), 'Site deliveryLabel missing on pending shipment');
+    // Done shipment without carrier falls back to deliveryLabel
+    SmartiOrderContext::$siteLookupOverride = fn(array $q) => ($q['orderId'] ?? '') === 'SD-20261223-FC41C6'
+        ? ['found' => true, 'source' => 'site', 'orderId' => 'SD-20261223-FC41C6', 'paymentLabel' => 'Оплачен', 'shipmentStatus' => 'done', 'shippedAt' => '2026-12-27', 'deliveryLabel' => 'Ozon Доставка']
+        : ['found' => false, 'source' => 'site'];
+    $doneRes = SmartiOrderContext::augment($raw, $chat, (int)$m1->id, 20);
+    assertOrderCtx(is_array($doneRes) && str_contains($doneRes['body'], 'отправлен 2026-12-27 (Ozon Доставка)'), 'Site deliveryLabel fallback missing on done shipment');
     assertOrderCtx(str_contains($res['body'], 'Autocom CDP+ 1PCB') && str_contains($res['body'], 'Доставлен (FBO)'), 'Ozon order missing');
     assertOrderCtx(str_contains($res['body'], 'Thinkdiag 2 Diagzone PRO') && str_contains($res['body'], 'В доставке (FBS)'), 'YM order missing');
 

@@ -182,7 +182,21 @@ final class SmartiOrderContext
         if (!empty($res['paymentLabel'])) $parts[] = "оплата: {$res['paymentLabel']}";
         if (isset($res['totalRub']) && is_numeric($res['totalRub'])) $parts[] = "сумма: {$res['totalRub']} ₽";
         if (!empty($res['itemsSummary'])) $parts[] = "состав: {$res['itemsSummary']}";
+        if (!empty($res['deviceGroups']) && is_array($res['deviceGroups'])) {
+            $groups = array_values(array_filter(array_map('trim', array_map('strval', $res['deviceGroups']))));
+            if ($groups) $parts[] = 'группа прибора: ' . implode(', ', $groups);
+        }
+        if (!empty($res['serialNumbers']) && is_array($res['serialNumbers'])) {
+            $sns = array_values(array_filter(array_map('trim', array_map('strval', $res['serialNumbers']))));
+            if ($sns) $parts[] = 'серийник в заказе: ' . implode(', ', $sns);
+        }
         if (!empty($res['subscriptionDuration'])) $parts[] = "срок: {$res['subscriptionDuration']}";
+        if (!empty($res['orderComment']) && is_string($res['orderComment'])) {
+            $parts[] = 'комментарий к заказу: ' . trim($res['orderComment']);
+        }
+        if (!empty($res['isRenewalHint'])) {
+            $parts[] = '(указано продление)';
+        }
         if (($res['activationStatus'] ?? null) === 'done') {
             $act = 'активирована' . (!empty($res['activatedAt']) ? " {$res['activatedAt']}" : '') . (!empty($res['expiresOn']) ? ", до {$res['expiresOn']}" : '');
             $parts[] = "подписка: {$act}";
@@ -291,7 +305,7 @@ final class SmartiOrderContext
 
     private static function extractYmOrders(string $text): array
     {
-        if (!preg_match('/заказ|маркет|market|яндекс|yandex/iu', $text)) {
+        if (!preg_match('/заказ|маркет|market|яндекс|yandex|(?<![\pL])ям(?![\pL])/iu', $text)) {
             return [];
         }
         preg_match_all('~(?<![\pL\pN_-])([0-9]{9,11})(?![\pL\pN_-])~u', $text, $m);

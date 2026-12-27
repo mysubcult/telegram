@@ -75,6 +75,10 @@ foreach ($triggers as $t) {
 
     if ($t['name'] !== 'ИИ · Показать ответ с кнопками оценки') {
         assertEq($actions[0]['_id'] ?? '', 'pdGate', "trigger #{$t['id']} ({$t['name']}) starts with pdGate");
+        assertEq($actions[1]['_id'] ?? '', 'botOnly', "trigger #{$t['id']} ({$t['name']}) guards operator chats with botOnly");
+        assertEq($actions[1]['content']['conditions'][0]['content']['attr'] ?? '', 'lhc.status', "botOnly checks lhc.status in #{$t['id']}");
+        assertEq($actions[1]['content']['conditions'][0]['content']['comp'] ?? '', 'neq', "botOnly uses neq in #{$t['id']}");
+        assertEq($actions[1]['content']['conditions'][0]['content']['val'] ?? '', '5', "botOnly requires STATUS_BOT_CHAT (5) in #{$t['id']}");
     }
 
     foreach ($actions as $a) {

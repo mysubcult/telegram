@@ -92,6 +92,10 @@ try {
                 'paymentLabel' => 'Оплачен',
                 'totalRub' => 3900,
                 'itemsSummary' => 'Diagzone 1 год',
+                'deviceGroups' => ['Mucar BT200 / Ediag Mini / Thinkcar Pro'],
+                'serialNumbers' => ['989140775450'],
+                'orderComment' => 'Продление прошлой подписки',
+                'isRenewalHint' => true,
                 'activationStatus' => 'pending',
             ];
         }
@@ -102,8 +106,21 @@ try {
     $res = SmartiOrderContext::augment($raw, $chat, (int)$m1->id, 20);
     assertOrderCtx(is_array($res) && $res['count'] === 3, 'Expected 3 order hints');
     assertOrderCtx(str_contains($res['body'], 'SD-20261223-FC41C6') && str_contains($res['body'], 'Оплачен'), 'Site order missing');
+    assertOrderCtx(str_contains($res['body'], 'группа прибора: Mucar BT200 / Ediag Mini / Thinkcar Pro'), 'Site deviceGroup missing');
+    assertOrderCtx(str_contains($res['body'], 'серийник в заказе: 989140775450'), 'Site serial missing');
+    assertOrderCtx(str_contains($res['body'], 'комментарий к заказу: Продление прошлой подписки') && str_contains($res['body'], '(указано продление)'), 'Site comment/renewal missing');
     assertOrderCtx(str_contains($res['body'], 'Autocom CDP+ 1PCB') && str_contains($res['body'], 'Доставлен (FBO)'), 'Ozon order missing');
     assertOrderCtx(str_contains($res['body'], 'Thinkdiag 2 Diagzone PRO') && str_contains($res['body'], 'В доставке (FBS)'), 'YM order missing');
+
+    // YM shorthand "ЯМ" without word "заказ" must still match
+    $ymShortMsg = new erLhcoreClassModelmsg();
+    $ymShortMsg->chat_id = $chat->id;
+    $ymShortMsg->user_id = 0;
+    $ymShortMsg->time = time();
+    $ymShortMsg->msg = 'Приобрел Thinkdiag 2, 66732202752, ЯМ';
+    $ymShortMsg->saveThis();
+    $ymShortRes = SmartiOrderContext::augment(json_encode(['contents' => [['role' => 'user', 'parts' => [['text' => $ymShortMsg->msg]]]]]), $chat, (int)$ymShortMsg->id, 1);
+    assertOrderCtx(is_array($ymShortRes) && str_contains($ymShortRes['body'], 'Thinkdiag 2 Diagzone PRO'), 'YM shorthand "ЯМ" order missing');
 
     // WB srid (dotted, >40 chars) and gNumber must both match
     $wbSridMsg = new erLhcoreClassModelmsg();

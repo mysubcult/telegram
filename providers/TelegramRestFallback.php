@@ -2,16 +2,28 @@
 
 namespace LiveHelperChatExtension\lhctelegram\providers;
 
-/** Retry a Telegram text request only after Telegram explicitly rejects its HTML entities. */
+/**
+ * Telegram REST API 12 resilience:
+ * - Retries once on strictly pre-connect failures (DNS/TCP connect timeout, HTTP 0, empty body),
+ *   so zero bytes were sent and duplicate delivery is impossible.
+ * - Retries once with original plain text when Telegram explicitly rejects HTML entities (HTTP 400).
+ */
 final class TelegramRestFallback
 {
     private const TRACE = '_telegram_plain_fallback';
+    private const PRECONNECT_ERROR_RE = '/\A(?:Failed to connect to api\.telegram\.org\b|Resolving timed out\b|Connection timed out\b)/i';
 
     public static function beforeRequest($event)
     {
         if ((int)$event['restapi']->id === 12 && !isset($event['method'][self::TRACE])) {
             // Request-local object survives the native method copy and split-message calls.
-            $event['method'][self::TRACE] = (object)['used' => false, 'request' => null];
+            $event['method'][self::TRACE] = (object)[
+                'used' => false,
+                'connectRetried' => false,
+                'request' => null,
+                'customer' => null,
+                'url' => '',
+            ];
         }
     }
 
@@ -31,16 +43,34 @@ final class TelegramRestFallback
     {
         $trace = $event['method'][self::TRACE] ?? null;
         $response =& $event['response'];
-        if ((int)$event['restapi']->id !== 12 || $trace === null || $trace->used || $trace->request === null ||
-            (int)($response['http_code'] ?? 0) !== 400) {
+        if ((int)$event['restapi']->id !== 12 || $trace === null || $trace->request === null) {
+            return;
+        }
+        $url = parse_url($trace->url);
+        if (($url['host'] ?? '') !== 'api.telegram.org') {
+            return;
+        }
+
+        // 1. Safe pre-connect retry (DNS / TCP connect timeout only — never post-connect Operation timed out).
+        if (!$trace->connectRetried
+            && (int)($response['http_code'] ?? -1) === 0
+            && (string)($response['content_raw'] ?? '') === ''
+            && preg_match(self::PRECONNECT_ERROR_RE, (string)($response['http_error'] ?? ''))) {
+            $trace->connectRetried = true;
+            $response = \erLhcoreClassGenericBotActionRestapi::makeRequest(
+                $event['restapi']->configuration_array['host'], $event['method'], $trace->customer
+            );
+            syslog(LOG_INFO, 'telegram-rest-connect-retry http=' . (int)($response['http_code'] ?? 0));
+        }
+
+        // 2. Plain-text fallback only when Telegram explicitly rejects HTML entities.
+        if ($trace->used || (int)($response['http_code'] ?? 0) !== 400) {
             return;
         }
         $error = json_decode((string)($response['content_raw'] ?? ''), true);
         $payload = json_decode((string)($trace->request['body'] ?? ''), true);
-        $url = parse_url($trace->url);
         if (($error['ok'] ?? null) !== false || (int)($error['error_code'] ?? 0) !== 400 ||
             stripos((string)($error['description'] ?? ''), "can't parse entities") === false ||
-            ($url['host'] ?? '') !== 'api.telegram.org' ||
             !preg_match('~/(?:sendMessage|editMessageText)$~', $url['path'] ?? '') ||
             !is_array($payload) || strtoupper((string)($payload['parse_mode'] ?? '')) !== 'HTML' ||
             !is_string($payload['text'] ?? null)) {

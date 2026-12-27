@@ -36,7 +36,7 @@ $dispatcher->listen('chat.rest_api_make_request', static function ($event) use (
     $requests[] = ['url' => $event['url'], 'body' => json_decode($event['params_request']['body'], true)];
     expectFallback(count($answers) > 0, 'Unexpected additional HTTP request');
     $next = array_shift($answers);
-    return ['status' => erLhcoreClassChatEventDispatcher::STOP_WORKFLOW, 'processed' => true, 'http_code' => $next[0], 'http_error' => $next[2] ?? '', 'http_response' => json_encode($next[1])];
+    return ['status' => erLhcoreClassChatEventDispatcher::STOP_WORKFLOW, 'processed' => true, 'http_code' => $next[0], 'http_error' => $next[2] ?? '', 'http_response' => is_string($next[1]) ? $next[1] : ($next[1] === null ? '' : json_encode($next[1]))];
 });
 
 $rest = new erLhcoreClassModelGenericBotRestAPI();
@@ -115,4 +115,44 @@ $run($parseError, null, null, ['body_raw' => '{"chat_id":123,"caption":{{msg}},"
 $run($parseError, null, null, [], 105);
 $run($parseError, null, null, ['body_raw' => '{"chat_id":123,"text":{{msg}}}']);
 expectFallback(count($requests) === 1, 'Already plain payload must not be repeated');
-echo "PASS: native Telegram HTML rejection retries once with original plain text; successful, denied, rate-limited, transport and media requests are not duplicated\n";
+
+// Pre-connect failures must retry once without losing HTML/buttons; post-connect timeouts must not.
+foreach ([
+    'Failed to connect to api.telegram.org port 443 after 5001 ms: Timeout was reached',
+    'Resolving timed out after 5001 milliseconds',
+    'Connection timed out after 5000 milliseconds',
+] as $preConnectErr) {
+    $result = $run([0, null, $preConnectErr], $success);
+    expectFallback(count($requests) === 2 && $result['http_code'] === 200 && $result['id'] === 'success',
+        "Pre-connect error must retry once and succeed: {$preConnectErr}");
+    expectFallback(($requests[1]['body']['parse_mode'] ?? '') === 'HTML',
+        'Pre-connect retry must preserve original HTML mode and buttons');
+
+    $failedTwice = $run([0, null, $preConnectErr], [0, null, $preConnectErr]);
+    expectFallback(count($requests) === 2 && $failedTwice['http_code'] === 0,
+        'Pre-connect retry must stop after second failure');
+}
+$result = $run([0, null, 'Operation timed out after 10000 milliseconds']);
+expectFallback(count($requests) === 1 && $result['http_code'] === 0,
+    'Post-connect Operation timed out must never be retried');
+
+// Pre-connect retry succeeded, then Telegram rejected HTML -> one plain-text fallback still works.
+$requests = [];
+$answers = [
+    [0, null, 'Failed to connect to api.telegram.org port 443 after 5001 ms: Timeout was reached'],
+    $parseError,
+    $success,
+];
+$rest->id = 12;
+$current = $method;
+$params = ['msg_text_direct' => $source];
+$event = ['restapi' => $rest, 'method' => &$current, 'chat' => $chat, 'params' => $params];
+Fallback::beforeRequest($event);
+$customer = ['rest_api' => $rest, 'chat' => $chat, 'action' => ['content' => ['attr_options' => []]], 'rest_api_method_params' => [], 'params' => $params];
+$resp = erLhcoreClassGenericBotActionRestapi::makeRequest('https://api.telegram.org', $current, $customer);
+$event['response'] =& $resp;
+Fallback::afterRequest($event);
+expectFallback(count($requests) === 3 && $resp['http_code'] === 200 && !isset($requests[2]['body']['parse_mode']),
+    'Pre-connect retry followed by HTML rejection must fall back cleanly to plain text');
+
+echo "PASS: native Telegram HTML rejection retries once with original plain text; pre-connect timeouts retry once safely; successful, denied, rate-limited, post-connect timeout and media requests are not duplicated\n";

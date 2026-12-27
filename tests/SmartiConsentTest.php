@@ -22,7 +22,7 @@ function expectConsent($condition, $message)
 }
 
 $db = ezcDbInstance::get();
-foreach (['lh_chat', 'lh_msg', 'lh_generic_bot_trigger', 'lh_generic_bot_chat_workflow',
+foreach (['lh_chat', 'lh_chat_online_user', 'lh_msg', 'lh_generic_bot_trigger', 'lh_generic_bot_chat_workflow',
     'lh_generic_bot_pending_event', 'lh_audits'] as $table) {
     $schema = $db->query("SHOW CREATE TABLE `$table`")->fetch(PDO::FETCH_NUM)[1];
     $db->exec(preg_replace('/^CREATE TABLE /', 'CREATE TEMPORARY TABLE ', $schema));
@@ -167,6 +167,57 @@ $r3 = \LiveHelperChatExtension\lhctelegram\providers\SmartiConsent::checkPriorCo
 expectConsent(($r3['validation_result'] ?? '') === '', 'OzReply must not inherit consent');
 
 echo "PASS: prior consent inheritance checks doc revision, online_user_id, and department scope\n";
+
+// TG/MAX incoming chat with online_user_id = 0 resolves visitor via fetchOnlineVisitor()
+$extId = 'tg_fixture_user_987';
+$vid = erLhcoreClassChatWebhookIncoming::getOnlineVisitorVid(11, $extId);
+$tgOu = new erLhcoreClassModelChatOnlineUser();
+$tgOu->vid = $vid;
+$tgOu->first_visit = time() - 3600;
+$tgOu->last_visit = time() - 600;
+$tgOu->dep_id = 13;
+$tgOu->saveThis();
+$tgPrev = new erLhcoreClassModelChat();
+$tgPrev->nick = 'TG returning';
+$tgPrev->time = time() - 600;
+$tgPrev->gbot_id = 121;
+$tgPrev->dep_id = 13;
+$tgPrev->iwh_id = 11;
+$tgPrev->online_user_id = $tgOu->id;
+$tgPrev->status = erLhcoreClassModelChat::STATUS_CLOSED_CHAT;
+$tgPrev->hash = sha1(random_bytes(20));
+$tgPrev->chat_variables = json_encode(['pd_consent' => '1', 'pd_consent_doc' => \LiveHelperChatExtension\lhctelegram\providers\SmartiConsent::CURRENT_CONSENT_DOC], JSON_UNESCAPED_UNICODE);
+$tgPrev->saveThis();
+
+$tgNext = new erLhcoreClassModelChat();
+$tgNext->nick = 'TG returning';
+$tgNext->time = time();
+$tgNext->gbot_id = 121;
+$tgNext->dep_id = 13;
+$tgNext->iwh_id = 11;
+$tgNext->online_user_id = 0;
+$tgNext->status = erLhcoreClassModelChat::STATUS_BOT_CHAT;
+$tgNext->hash = sha1(random_bytes(20));
+$tgNext->chat_variables = '{}';
+$tgNext->saveThis();
+$tgNext->incoming_chat = (object)['incoming_id' => 11, 'chat_external_id' => $extId];
+$rTg = \LiveHelperChatExtension\lhctelegram\providers\SmartiConsent::checkPriorConsent(['render' => 'smarti_prior_consent', 'chat' => $tgNext]);
+expectConsent(($rTg['validation_result'] ?? '') === 'valid', 'Expected TG/MAX consent inheritance when online_user_id=0 via incoming_chat');
+$tgReloaded = erLhcoreClassModelChat::fetch($tgNext->id, false);
+expectConsent(($tgReloaded->chat_variables_array['pd_consent_inherited_from'] ?? '') === (string)$tgPrev->id, 'Expected TG inherited_from to reference previous chat');
+
+// Unknown TG/MAX visitor with online_user_id = 0 returns empty string
+$tgUnknown = clone $tgNext;
+$tgUnknown->id = null;
+$tgUnknown->hash = sha1(random_bytes(20));
+$tgUnknown->chat_variables = '{}';
+$tgUnknown->chat_variables_array = [];
+$tgUnknown->saveThis();
+$tgUnknown->incoming_chat = (object)['incoming_id' => 11, 'chat_external_id' => 'tg_unknown_user_000'];
+$rTgUnknown = \LiveHelperChatExtension\lhctelegram\providers\SmartiConsent::checkPriorConsent(['render' => 'smarti_prior_consent', 'chat' => $tgUnknown]);
+expectConsent(($rTgUnknown['validation_result'] ?? '') === '', 'Expected empty result for unknown TG/MAX visitor');
+
+echo "PASS: TG/MAX incoming_chat fallback resolves online_user_id before assignOnlineVisitor\n";
 
 // Pending menu trigger replay after consent (group 280)
 $db->prepare('INSERT INTO lh_generic_bot_trigger (id,bot_id,name,actions,group_id,`default`,default_always,default_unknown) VALUES(?,?,?,?,280,0,0,0)')

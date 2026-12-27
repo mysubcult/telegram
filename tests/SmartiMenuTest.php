@@ -98,6 +98,12 @@ foreach ($triggers as $t) {
             foreach ($qrs as $qr) {
                 $label = (string)($qr['content']['name'] ?? '');
                 $payload = (string)($qr['content']['payload'] ?? '');
+                if ($t['name'] !== 'ИИ · Показать ответ с кнопками оценки') {
+                    assertTrue(
+                        $label !== '✅ Помогло' && $label !== '👎 Ответ не помог',
+                        "static menu trigger #{$t['id']} ({$t['name']}) must not contain rating button: {$label}"
+                    );
+                }
                 assertTrue(mb_strlen($label, 'UTF-8') <= 32, "button label <= 32 chars in #{$t['id']}: {$label}");
                 assertTrue((int)$payload > 0, "button payload valid trigger ID: {$label} -> {$payload}");
                 // Telegram callback_data limit is 64 bytes

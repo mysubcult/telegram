@@ -631,6 +631,13 @@ class TelegramSuggest
             throw new \RuntimeException('Не удалось сохранить черновик');
         }
         @chmod($path, 0600);
+        // Opportunistically prune stale draft files older than 7 days.
+        $cutoff = time() - 7 * 86400;
+        foreach (glob(dirname($path) . '/telegram_suggest_draft_*.json') ?: [] as $old) {
+            if (@filemtime($old) < $cutoff) {
+                @unlink($old);
+            }
+        }
     }
 
     public static function initialDraft($chatId, $threadId, $text)

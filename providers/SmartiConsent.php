@@ -26,8 +26,7 @@ class SmartiConsent
             || (int)$chat->gbot_id !== SmartiConfig::botId()
             || !in_array((int)$chat->dep_id, SmartiConfig::depIds(), true)
             || !in_array((int)$chat->iwh_id, [0, 11, 12], true)
-            || in_array((int)$chat->theme_id, SmartiConfig::excludedThemeIds(), true)
-            || (int)$chat->online_user_id <= 0) {
+            || in_array((int)$chat->theme_id, SmartiConfig::excludedThemeIds(), true)) {
             return ['status' => \erLhcoreClassChatEventDispatcher::STOP_WORKFLOW, 'validation_result' => ''];
         }
 
@@ -35,6 +34,23 @@ class SmartiConsent
         if ((string)($vars['pd_consent'] ?? '') === '1'
             && (string)($vars['pd_consent_doc'] ?? '') === self::CURRENT_CONSENT_DOC) {
             return ['status' => \erLhcoreClassChatEventDispatcher::STOP_WORKFLOW, 'validation_result' => 'valid'];
+        }
+
+        // On TG/MAX incoming webhooks, LHC executes initial bot triggers before assignOnlineVisitor().
+        // Resolve the permanent visitor record natively from lh_chat_incoming (signed/legacy vid, never IP).
+        $onlineUserId = (int)$chat->online_user_id;
+        if ($onlineUserId <= 0 && (int)$chat->iwh_id > 0) {
+            $incoming = ($chat instanceof \erLhcoreClassModelChat || isset($chat->incoming_chat)) ? $chat->incoming_chat : null;
+            $externalId = is_object($incoming) ? (string)($incoming->chat_external_id ?? '') : '';
+            if ($externalId !== '' && class_exists('\erLhcoreClassChatWebhookIncoming')) {
+                $onlineUser = \erLhcoreClassChatWebhookIncoming::fetchOnlineVisitor((int)$chat->iwh_id, $externalId);
+                if (is_object($onlineUser) && (int)$onlineUser->id > 0) {
+                    $onlineUserId = (int)$onlineUser->id;
+                }
+            }
+        }
+        if ($onlineUserId <= 0) {
+            return ['status' => \erLhcoreClassChatEventDispatcher::STOP_WORKFLOW, 'validation_result' => ''];
         }
 
         $db = \ezcDbInstance::get();
@@ -46,7 +62,7 @@ class SmartiConsent
              ORDER BY id DESC LIMIT 10"
         );
         $stmt->execute([
-            ':ou' => (int)$chat->online_user_id,
+            ':ou' => $onlineUserId,
             ':iwh' => (int)$chat->iwh_id,
             ':chat_id' => (int)$chat->id,
             ':bot' => SmartiConfig::botId(),

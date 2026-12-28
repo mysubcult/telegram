@@ -39,14 +39,25 @@ namespace {
         SmartiRest::afterRequest($event);
     }
 
+    $telemetryFile = tempnam(sys_get_temp_dir(), 'sd-tel-test-');
+    SmartiRest::$telemetryPathOverride = $telemetryFile;
     $args = ['reference' => '000123', 'details' => 'Синтетика "А"'];
     $call = ['name' => 'call_operator', 'args' => $args];
     $tool = 'temp1736423057534';
-    $resp = ['id' => $tool, 'http_code' => 200, 'content_3' => $args, 'content_4' => $call, 'content_raw' => json_encode(['candidates' => []])];
+    $resp = ['id' => $tool, 'http_code' => 200, 'content_3' => $args, 'content_4' => $call, 'content_raw' => json_encode([
+        'candidates' => [],
+        'sd_feedback' => '0',
+        'usageMetadata' => ['promptTokenCount' => 1000, 'cachedContentTokenCount' => 800, 'candidatesTokenCount' => 50, 'thoughtsTokenCount' => 20],
+        'debug' => ['effort' => 'low', 'searches' => [['query' => 'x']], 'zeroHits' => 0, 'searchCacheHits' => 1, 'topScore' => 0.812, 'guardrails' => ['fake_handoff']],
+    ])];
     callback($resp, 'temp1707815934109', 2170, [$tool => '2068']);
     $record = end($GLOBALS['smartiTestRecords']);
     check($record['source_trigger'] === 2170 && $record['target_trigger'] === 2068 && $record['result'] === 'tool_call', 'Wrong routing metadata');
     check($record['elapsed_ms'] >= 0 && array_keys($record) === ['api','method','source_trigger','target_trigger','elapsed_ms','http','result'], 'Unexpected log shape');
+    $telLines = array_filter(explode("\n", (string)file_get_contents($telemetryFile)));
+    check(count($telLines) === 1, 'Expected 1 telemetry JSONL line');
+    $tel = json_decode(reset($telLines), true, 512, JSON_THROW_ON_ERROR);
+    check($tel['effort'] === 'low' && $tel['tokens_cached'] === 800 && $tel['search_cache_hits'] === 1 && $tel['tool_name'] === 'call_operator' && $tel['guardrails'] === ['fake_handoff'], 'Unexpected telemetry payload');
 
     $replacements = ['{content_1}' => $call['name'], '{content_2}' => $call['name']];
     foreach ([3,4] as $i) {
@@ -96,5 +107,7 @@ namespace {
     $count = count($GLOBALS['smartiTestRecords']);
     callback($other, 'temp1707815934109', null, [], 105);
     check(count($GLOBALS['smartiTestRecords']) === $count && $other['content_3'] === $args, 'Affected a different API');
+    SmartiRest::$telemetryPathOverride = null;
+    @unlink($telemetryFile);
     echo "OK — native tool callback, attribute insert/update and operational outcomes\n";
 }

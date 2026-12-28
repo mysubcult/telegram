@@ -180,6 +180,25 @@ try {
     assertOrderCtx(str_contains($mpShort, 'Ozon: Доставлен (FBO)') && str_contains($mpShort, 'Autocom CDP+ 1PCB'), 'formatMpShortStatus mismatch: ' . $mpShort);
     assertOrderCtx(SmartiOrderContext::lookupMarketplace('00000000-9999') === null, 'Unknown mp order must return null');
 
+    // In-memory index must reload automatically when cache file changes (mtime/size)
+    $updatedRows = [
+        [
+            'marketplace' => 'ozon',
+            'order_number' => '11112222-3333-1',
+            'base_order_number' => '11112222-3333',
+            'status_code' => 'delivering',
+            'status_label' => 'В доставке (FBS)',
+            'items_summary' => 'Thinkdiag 2',
+            'created_at' => '2026-12-28',
+            'updated_at' => '2026-12-28',
+        ],
+    ];
+    file_put_contents($tmpCache, json_encode($updatedRows, JSON_UNESCAPED_UNICODE));
+    touch($tmpCache, time() + 2);
+    $reloaded = SmartiOrderContext::lookupMarketplace('11112222-3333');
+    assertOrderCtx(is_array($reloaded) && ($reloaded['status_label'] ?? '') === 'В доставке (FBS)', 'Index cache must reload after file update');
+    assertOrderCtx(SmartiOrderContext::lookupMarketplace('66630986-0473') === null, 'Old order should be gone after reload');
+
     echo "PASS: SmartiOrderContext augments site + Ozon + YM + WB (srid/gNumber) orders without PII and respects consent/scope\n";
 } finally {
     SmartiOrderContext::$siteLookupOverride = null;

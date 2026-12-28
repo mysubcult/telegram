@@ -18,6 +18,8 @@ final class SmartiOrderContext
     public static $siteLookupOverride = null;
     /** @var string|null Override for isolated unit tests */
     public static ?string $mpCacheOverride = null;
+    /** @var array{path:string,mtime:int,size:int,byMpOrder:array<string,array>,byOrder:array<string,array>}|null */
+    private static ?array $mpIndexCache = null;
 
     public static function augment(string $raw, $chat, int $cutoff, int $historyLimit = 40): ?array
     {
@@ -74,10 +76,9 @@ final class SmartiOrderContext
             array_map(fn($n) => ['mp' => 'wb', 'num' => $n], $wbOrders)
         );
         if ($mpCandidates && $used < self::MAX_LOOKUPS_PER_CHAT) {
-            $mpRows = self::loadMpCache();
             foreach ($mpCandidates as $cand) {
                 if ($used >= self::MAX_LOOKUPS_PER_CHAT) break;
-                $match = self::findMpOrder($mpRows, $cand['mp'], $cand['num']);
+                $match = self::findMpOrder($cand['mp'], $cand['num']);
                 if ($match !== null) {
                     ++$used;
                     $lines[] = self::formatMpLine($match);
@@ -156,17 +157,8 @@ final class SmartiOrderContext
         if ($needle === '') {
             return null;
         }
-        $rows = self::loadMpCache();
-        foreach ($rows as $row) {
-            if (!is_array($row)) {
-                continue;
-            }
-            if (strtoupper((string)($row['order_number'] ?? '')) === $needle
-                || strtoupper((string)($row['base_order_number'] ?? '')) === $needle) {
-                return $row;
-            }
-        }
-        return null;
+        $index = self::loadMpIndex();
+        return $index['byOrder'][$needle] ?? null;
     }
 
     public static function formatMpShortStatus(array $row): string
@@ -311,31 +303,69 @@ final class SmartiOrderContext
         return $texts;
     }
 
-    private static function loadMpCache(): array
+    private static function loadMpIndex(): array
     {
         $path = self::$mpCacheOverride ?? self::MP_CACHE_FILE;
+        clearstatcache(true, $path);
         if (!is_file($path) || !is_readable($path)) {
-            return [];
+            return ['byMpOrder' => [], 'byOrder' => []];
+        }
+        $mtime = (int)(@filemtime($path) ?: 0);
+        $size = (int)(@filesize($path) ?: 0);
+        if (self::$mpIndexCache !== null
+            && self::$mpIndexCache['path'] === $path
+            && self::$mpIndexCache['mtime'] === $mtime
+            && self::$mpIndexCache['size'] === $size) {
+            return self::$mpIndexCache;
         }
         $raw = @file_get_contents($path);
         if (!is_string($raw) || $raw === '') {
-            return [];
+            return ['byMpOrder' => [], 'byOrder' => []];
         }
         $data = json_decode($raw, true);
-        return is_array($data) ? $data : [];
-    }
-
-    private static function findMpOrder(array $rows, string $mp, string $num): ?array
-    {
-        $needle = strtoupper(trim($num));
-        foreach ($rows as $row) {
-            if (($row['marketplace'] ?? '') !== $mp) continue;
-            if (strtoupper((string)($row['order_number'] ?? '')) === $needle
-                || strtoupper((string)($row['base_order_number'] ?? '')) === $needle) {
-                return $row;
+        if (!is_array($data)) {
+            return ['byMpOrder' => [], 'byOrder' => []];
+        }
+        $byMpOrder = [];
+        $byOrder = [];
+        foreach ($data as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $mp = (string)($row['marketplace'] ?? '');
+            $num = strtoupper(trim((string)($row['order_number'] ?? '')));
+            $base = strtoupper(trim((string)($row['base_order_number'] ?? '')));
+            if ($num !== '') {
+                $byOrder[$num] ??= $row;
+                if ($mp !== '') {
+                    $byMpOrder[$mp . '|' . $num] ??= $row;
+                }
+            }
+            if ($base !== '') {
+                $byOrder[$base] ??= $row;
+                if ($mp !== '') {
+                    $byMpOrder[$mp . '|' . $base] ??= $row;
+                }
             }
         }
-        return null;
+        self::$mpIndexCache = [
+            'path' => $path,
+            'mtime' => $mtime,
+            'size' => $size,
+            'byMpOrder' => $byMpOrder,
+            'byOrder' => $byOrder,
+        ];
+        return self::$mpIndexCache;
+    }
+
+    private static function findMpOrder(string $mp, string $num): ?array
+    {
+        $needle = strtoupper(trim($num));
+        if ($needle === '') {
+            return null;
+        }
+        $index = self::loadMpIndex();
+        return $index['byMpOrder'][$mp . '|' . $needle] ?? null;
     }
 
     private static function extractSdOrders(string $text): array

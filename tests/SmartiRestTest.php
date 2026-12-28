@@ -107,6 +107,26 @@ namespace {
     $count = count($GLOBALS['smartiTestRecords']);
     callback($other, 'temp1707815934109', null, [], 105);
     check(count($GLOBALS['smartiTestRecords']) === $count && $other['content_3'] === $args, 'Affected a different API');
+
+    // Verify telemetry still appends to a writable file inside a non-writable directory (mirrors 0750 dir / 0660 file prod layout).
+    $roDir = sys_get_temp_dir() . '/sd-tel-ro-' . bin2hex(random_bytes(4));
+    mkdir($roDir, 0755);
+    $roFile = $roDir . '/events.jsonl';
+    touch($roFile);
+    chmod($roFile, 0666);
+    chmod($roDir, 0555);
+    try {
+        SmartiRest::$telemetryPathOverride = $roFile;
+        $roResp = ['http_code' => 200, 'content_raw' => json_encode(['candidates' => []]), 'id' => 'temp1707816009806', 'http_error' => ''];
+        callback($roResp, 'temp1707815934109', 2170, []);
+        $roLines = array_filter(explode("\n", (string)file_get_contents($roFile)));
+        check(count($roLines) === 1, 'Telemetry must write to writable file inside non-writable dir');
+    } finally {
+        chmod($roDir, 0755);
+        @unlink($roFile);
+        @rmdir($roDir);
+    }
+
     SmartiRest::$telemetryPathOverride = null;
     @unlink($telemetryFile);
     echo "OK — native tool callback, attribute insert/update and operational outcomes\n";

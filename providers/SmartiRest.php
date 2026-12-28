@@ -144,7 +144,7 @@ final class SmartiRest
         try {
             $path = self::$telemetryPathOverride ?? self::TELEMETRY_FILE;
             $dir = dirname($path);
-            if (!is_dir($dir) || !is_writable($dir)) {
+            if (is_file($path) ? !is_writable($path) : (!is_dir($dir) || !is_writable($dir))) {
                 return;
             }
             $usage = is_array($body['usageMetadata'] ?? null) ? $body['usageMetadata'] : [];

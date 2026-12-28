@@ -44,7 +44,7 @@ final class SmartiOrderContext
         $ymOrders = self::extractYmOrders($joined);
         $wbOrders = self::extractWbOrders($joined);
         $serials = [];
-        if (!$sdOrders && preg_match('/заказ|оплат|актив|продл|статус|трек|достав/iu', $joined)) {
+        if (!$sdOrders && preg_match('/заказ|оплат|актив|продл|статус|трек|достав|подписк|срок/iu', $joined)) {
             $serials = self::extractSerials($joined);
         }
 
@@ -148,6 +148,45 @@ final class SmartiOrderContext
         } catch (\Throwable $e) {
             return null;
         }
+    }
+
+    public static function lookupMarketplace(string $orderNumber): ?array
+    {
+        $needle = strtoupper(trim($orderNumber));
+        if ($needle === '') {
+            return null;
+        }
+        $rows = self::loadMpCache();
+        foreach ($rows as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            if (strtoupper((string)($row['order_number'] ?? '')) === $needle
+                || strtoupper((string)($row['base_order_number'] ?? '')) === $needle) {
+                return $row;
+            }
+        }
+        return null;
+    }
+
+    public static function formatMpShortStatus(array $row): string
+    {
+        $mpName = match ($row['marketplace'] ?? '') {
+            'ozon' => 'Ozon',
+            'ym' => 'Яндекс Маркет',
+            'wb' => 'Wildberries',
+            default => (string)($row['marketplace'] ?? 'Маркетплейс'),
+        };
+        $status = trim((string)($row['status_label'] ?? ''));
+        $head = $status !== '' ? "{$mpName}: {$status}" : $mpName;
+        $parts = [$head];
+        if (!empty($row['created_at'])) {
+            $parts[] = 'от ' . trim((string)$row['created_at']);
+        }
+        if (!empty($row['items_summary'])) {
+            $parts[] = 'товар: ' . trim((string)$row['items_summary']);
+        }
+        return implode(', ', $parts);
     }
 
     public static function formatSiteShortStatus(array $res): string

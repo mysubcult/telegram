@@ -279,6 +279,89 @@ try {
     $ozConflictMsg->saveThis();
     $ozConflictRes = erLhcoreClassGenericBotActionConditions::process($ozMultiChat, $actions['priorVisitorOrder'], $intake, ['chat' => $ozMultiChat, 'msg' => $ozConflictMsg])['trigger_id'] ?? null;
     checkVisitorOrder(!$ozConflictRes, 'Conflicting multiline Ozon orders must return empty');
+
+    // Note #2 & #3 (chat #28295): Ozon order lookup via mp_orders cache + serial_number/software preserved across #2176 -> #2183 -> SmartiHandoff
+    $tmpMp = tempnam(sys_get_temp_dir(), 'sd-mp-ref-');
+    file_put_contents($tmpMp, json_encode([[
+        'marketplace' => 'ozon',
+        'order_number' => '12937918-0474-1',
+        'base_order_number' => '12937918-0474',
+        'status_code' => 'delivered',
+        'status_label' => 'Доставлен (FBS)',
+        'items_summary' => 'Thinkdiag 2 Diagzone PRO 1 год',
+        'created_at' => '2026-12-18',
+    ]], JSON_UNESCAPED_UNICODE));
+    \LiveHelperChatExtension\lhctelegram\providers\SmartiOrderContext::$mpCacheOverride = $tmpMp;
+    try {
+        $note2Chat = new erLhcoreClassModelChat();
+        $note2Chat->gbot_id = 121;
+        $note2Chat->dep_id = 13;
+        $note2Chat->status = erLhcoreClassModelChat::STATUS_BOT_CHAT;
+        $note2Chat->nick = 'Synthetic Note 2/3';
+        $note2Chat->hash = sha1(random_bytes(24));
+        $note2Chat->time = time();
+        $note2Chat->chat_variables_array = [
+            'pd_consent' => '1',
+            'sd_order_pending' => '1',
+            'sd_order_return' => 'activation',
+            'sd_activation_task' => 'activation_after_payment',
+            'ai_function_name' => 'handoff_serial_operator',
+            'ai_action_args' => [
+                'task' => 'activation_after_payment',
+                'serial_number' => '988431153357',
+                'software' => 'Diagzone',
+                'summary' => 'Вы сообщили об оплате активации Diagzone PRO по заказу 12937918-0474-1 (Ozon).',
+            ],
+        ];
+        $note2Chat->chat_variables = json_encode($note2Chat->chat_variables_array);
+        $note2Chat->saveThis();
+        $note2Msg = new erLhcoreClassModelmsg();
+        $note2Msg->chat_id = $note2Chat->id;
+        $note2Msg->user_id = 0;
+        $note2Msg->time = time();
+        $note2Msg->msg = '12937918-0474-1 OZON';
+        $note2Msg->saveThis();
+        $note2Params = ['chat' => $note2Chat, 'msg' => $note2Msg];
+        erLhcoreClassGenericBotActionCommand::process($note2Chat, $actions['rememberActivation'], $intake, $note2Params);
+        $note2Hit = erLhcoreClassGenericBotActionConditions::process($note2Chat, $actions['priorVisitorOrder'], $intake, $note2Params)['trigger_id'] ?? null;
+        checkVisitorOrder((int)$note2Hit === (int)$helper->id, 'Ozon 12937918-0474-1 should match priorVisitorOrder');
+        checkVisitorOrder(str_contains($note2Chat->smarti_visitor_purchase_details, 'Ozon: Доставлен (FBS)') && str_contains($note2Chat->smarti_visitor_purchase_details, 'Thinkdiag 2 Diagzone PRO 1 год'), 'MP lookup status missing: ' . $note2Chat->smarti_visitor_purchase_details);
+        erLhcoreClassGenericBotActionCommand::process($note2Chat, $helper->actions_front[0], $helper, $note2Params);
+        foreach ($collectActions as $action) {
+            if ($action['_id'] === 'removePurchaseProcess') break;
+            if ($action['type'] === 'conditions') {
+                $decision = erLhcoreClassGenericBotActionConditions::process($note2Chat, $action, $collect, $note2Params);
+                checkVisitorOrder(empty($decision['status']), 'Note 2/3 rejected by ' . $action['_id']);
+            } else {
+                erLhcoreClassGenericBotActionCommand::process($note2Chat, $action, $collect, $note2Params);
+            }
+        }
+        checkVisitorOrder(($note2Chat->chat_variables_array['ai_action_args']['serial_number'] ?? '') === '988431153357', 'serial_number lost in #2183');
+        checkVisitorOrder(($note2Chat->chat_variables_array['ai_action_args']['software'] ?? '') === 'Diagzone', 'software lost in #2183');
+        $note2Vars = $note2Chat->chat_variables_array;
+        $note2Vars['sd_summary_ready'] = '1';
+        $note2Chat->chat_variables_array = $note2Vars;
+        $note2Chat->chat_variables = json_encode($note2Vars);
+        $handoffMsg = 'Передано.{smartdiag.handoff_summary}';
+        \LiveHelperChatExtension\lhctelegram\providers\SmartiHandoff::replaceSummary(['chat' => $note2Chat, 'msg' => &$handoffMsg]);
+        checkVisitorOrder(str_contains($handoffMsg, 'Серийный номер прибора: 988431153357.'), 'Serial missing in rendered handoff summary: ' . $handoffMsg);
+        // Also check call_operator (no serial_number / software) survives #2176 -> #2183 cleanly
+        $callOpVars = [
+            'pd_consent' => '1', 'sd_order_pending' => '1', 'sd_order_return' => 'support',
+            'sd_activation_task' => '', 'ai_function_name' => 'call_operator',
+            'ai_action_args' => ['summary' => 'Нужна помощь с настройкой.'],
+        ];
+        $note2Chat->chat_variables_array = $callOpVars;
+        $note2Chat->chat_variables = json_encode($callOpVars);
+        $note2Chat->updateThis(['update' => ['chat_variables']]);
+        erLhcoreClassGenericBotActionCommand::process($note2Chat, $actions['rememberActivation'], $intake, $note2Params);
+        erLhcoreClassGenericBotActionCommand::process($note2Chat, $collectActions['purchaseCollected'], $collect, $note2Params);
+        checkVisitorOrder(($note2Chat->chat_variables_array['ai_action_args']['summary'] ?? '') === 'Нужна помощь с настройкой.', 'call_operator summary corrupted: ' . json_encode($note2Chat->chat_variables_array['ai_action_args'], JSON_UNESCAPED_UNICODE));
+        checkVisitorOrder(empty($note2Chat->chat_variables_array['ai_action_args']['serial_number']), 'call_operator serial_number should be empty');
+    } finally {
+        \LiveHelperChatExtension\lhctelegram\providers\SmartiOrderContext::$mpCacheOverride = null;
+        @unlink($tmpMp);
+    }
     echo "Smarti visitor order checks passed.\n";
 } finally {
     $db->rollback();

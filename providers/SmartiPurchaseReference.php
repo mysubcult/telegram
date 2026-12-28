@@ -108,6 +108,14 @@ class SmartiPurchaseReference
                     $details = 'Статус заказа: ' . $short . '.';
                 }
             }
+        } elseif ($kind === 'order' && class_exists(SmartiOrderContext::class)) {
+            $mpRow = SmartiOrderContext::lookupMarketplace($reference);
+            if (is_array($mpRow)) {
+                $short = SmartiOrderContext::formatMpShortStatus($mpRow);
+                if ($short !== '') {
+                    $details = 'Статус заказа: ' . $short . '.';
+                }
+            }
         }
         $chat->smarti_visitor_purchase_details = $details;
         return ['status' => \erLhcoreClassChatEventDispatcher::STOP_WORKFLOW, 'validation_result' => $reference !== '' ? 'valid' : ''];

@@ -159,6 +159,27 @@ try {
     $chat->dep_id = 6;
     assertOrderCtx(SmartiOrderContext::augment($raw, $chat, (int)$m1->id, 20) === null, 'Must exclude OzReply');
 
+    // Serial lookup triggered by "подписка" / "срок" (chat #28298)
+    $chat->dep_id = 13;
+    SmartiOrderContext::$siteLookupOverride = fn(array $q) => ($q['serialNumber'] ?? '') === '988431026816'
+        ? ['found' => true, 'source' => 'site', 'orderId' => 'SD-20260110-112233', 'paymentLabel' => 'Оплачен', 'activationStatus' => 'done', 'expiresOn' => '2027-01-10']
+        : ['found' => false, 'source' => 'site'];
+    $expiryMsg = new erLhcoreClassModelmsg();
+    $expiryMsg->chat_id = $chat->id;
+    $expiryMsg->user_id = 0;
+    $expiryMsg->time = time();
+    $expiryMsg->msg = 'Хочу узнать срок, действует ли подписка на 988431026816?';
+    $expiryMsg->saveThis();
+    $expiryRes = SmartiOrderContext::augment(json_encode(['contents' => [['role' => 'user', 'parts' => [['text' => $expiryMsg->msg]]]]]), $chat, (int)$expiryMsg->id, 1);
+    assertOrderCtx(is_array($expiryRes) && str_contains($expiryRes['body'], 'SD-20260110-112233') && str_contains($expiryRes['body'], '2027-01-10'), 'Serial lookup must trigger on подписка/срок');
+
+    // Direct marketplace lookup helper + short status formatting
+    $mpFound = SmartiOrderContext::lookupMarketplace('66630986-0473');
+    assertOrderCtx(is_array($mpFound) && ($mpFound['order_number'] ?? '') === '66630986-0473-2', 'lookupMarketplace should match base_order_number');
+    $mpShort = SmartiOrderContext::formatMpShortStatus($mpFound);
+    assertOrderCtx(str_contains($mpShort, 'Ozon: Доставлен (FBO)') && str_contains($mpShort, 'Autocom CDP+ 1PCB'), 'formatMpShortStatus mismatch: ' . $mpShort);
+    assertOrderCtx(SmartiOrderContext::lookupMarketplace('00000000-9999') === null, 'Unknown mp order must return null');
+
     echo "PASS: SmartiOrderContext augments site + Ozon + YM + WB (srid/gNumber) orders without PII and respects consent/scope\n";
 } finally {
     SmartiOrderContext::$siteLookupOverride = null;

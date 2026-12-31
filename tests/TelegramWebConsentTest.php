@@ -47,34 +47,48 @@ function click($id, $payload = '2087', $bot = 121, $webhook = 0)
     Operator::triggerClicked(['chat' => $chat, 'payload' => $payload]);
 }
 
-function expectAttempts(array $expected)
+function expectAttempts(array $expected, string $label)
 {
     if (erLhcoreClassModelTelegramChat::$attempts !== $expected) {
-        throw new RuntimeException('Unexpected delivery attempts: ' . json_encode(erLhcoreClassModelTelegramChat::$attempts));
+        throw new RuntimeException("Unexpected delivery attempts ({$label}): " . json_encode(erLhcoreClassModelTelegramChat::$attempts));
     }
 }
 
-click(10); // Consent in Smarti's web widget.
-expectAttempts([]);
-click(11, '2088'); // Another button.
-click(12, '2087', 120); // A different bot.
-click(13, '2087', 121, 7); // Incoming webhook chat.
+// All genericbot/buttonclicked clicks must defer to shutdown (consent and menu buttons alike).
+click(10); // Smarti web consent
+click(11, '2088'); // Regular menu button
+click(11, '2089'); // Duplicate click on same chat id in one request -> deduplicated
+click(12, '2087', 120); // Another bot
+click(13, '2087', 121, 7); // Incoming webhook chat via buttonclicked
+expectAttempts([], 'buttonclicked deferred');
+
+// webhooks/incoming must also defer to shutdown.
 erLhcoreClassModule::$module = 'webhooks';
-click(14);
+erLhcoreClassModule::$view = 'incoming';
+click(14, '2088', 121, 11);
+expectAttempts([], 'webhooks/incoming deferred');
+
+// Other modules/views stay synchronous.
 erLhcoreClassModule::$module = 'genericbot';
 erLhcoreClassModule::$view = 'other';
 click(15);
-expectAttempts([11, 12, 13, 14, 15]);
+erLhcoreClassModule::$module = 'chat';
+erLhcoreClassModule::$view = 'other';
+click(17);
+expectAttempts([15, 17], 'non-deferrable sync');
 
+// Deleted chat after commit must be skipped cleanly.
+erLhcoreClassModule::$module = 'genericbot';
 erLhcoreClassModule::$view = 'buttonclicked';
 click(16);
-unset(erLhcoreClassModelChat::$chats[16]); // Chat removed after commit.
+unset(erLhcoreClassModelChat::$chats[16]);
+
 $directory = getcwd();
 chdir(sys_get_temp_dir());
 register_shutdown_function(static function () use ($directory) {
     if (getcwd() !== $directory) {
         throw new RuntimeException('LHC working directory was not restored');
     }
-    expectAttempts([11, 12, 13, 14, 15, 10]);
-    echo "PASS: only Smarti web consent mirrors after request shutdown; removed chat skipped\n";
+    expectAttempts([15, 17, 10, 11, 12, 13, 14], 'shutdown order & dedupe');
+    echo "PASS: buttonclicked and webhooks/incoming defer and deduplicate; non-deferrable stays sync; removed chat skipped\n";
 });

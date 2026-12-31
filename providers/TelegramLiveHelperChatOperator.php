@@ -8,6 +8,7 @@ class TelegramLiveHelperChatOperator {
     private static $lastTelegramSendResponses = array();
     private static $lastTelegramSendData = null;
     private static $linkPreviewDisabled = array();
+    private static array $deferredTriggerChats = [];
 
     public static function registerListeners($dispatcher)
     {
@@ -1792,24 +1793,41 @@ class TelegramLiveHelperChatOperator {
     public static function triggerClicked($params)
     {
         $chat = $params['chat'];
-        if ((string)($params['payload'] ?? '') === SmartiConfig::consentTriggerId() && (int)$chat->gbot_id === SmartiConfig::botId() && (int)$chat->iwh_id === 0
-            && \erLhcoreClassModule::getModuleName() === 'genericbot' && \erLhcoreClassModule::getCurrentView() === 'buttonclicked') {
-            // buttonclicked finishes FastCGI and exits before LHC's normal finish-request callbacks.
+        $module = class_exists('\\erLhcoreClassModule') ? \erLhcoreClassModule::getModuleName() : '';
+        $view = class_exists('\\erLhcoreClassModule') ? \erLhcoreClassModule::getCurrentView() : '';
+        $deferrable = ($module === 'genericbot' && $view === 'buttonclicked')
+            || ($module === 'webhooks' && $view === 'incoming');
+
+        if ($deferrable && isset($chat->id) && (int)$chat->id > 0) {
             $chatId = (int)$chat->id;
-            $directory = getcwd();
-            register_shutdown_function(static function () use ($chatId, $directory) {
-                try {
-                    if ($directory !== false) {
-                        chdir($directory);
+            $existingOnly = ((string)($params['payload'] ?? '') === SmartiConfig::consentTriggerId()
+                && (int)$chat->gbot_id === SmartiConfig::botId()
+                && (int)$chat->iwh_id === 0
+                && $module === 'genericbot'
+                && $view === 'buttonclicked');
+
+            if (!isset(self::$deferredTriggerChats[$chatId])) {
+                // Defer operator-topic mirroring until after the visitor HTTP response
+                // (genericbot/buttonclicked) or bot reply dispatch (webhooks/incoming).
+                self::$deferredTriggerChats[$chatId] = $existingOnly;
+                $directory = getcwd();
+                register_shutdown_function(static function () use ($chatId, $directory) {
+                    try {
+                        if ($directory !== false) {
+                            chdir($directory);
+                        }
+                        $freshChat = \erLhcoreClassModelChat::fetch($chatId, false);
+                        if ($freshChat) {
+                            $onlyExisting = self::$deferredTriggerChats[$chatId] ?? false;
+                            self::messageAdded($onlyExisting ? ['chat' => $freshChat, 'existing_chat_only' => true] : ['chat' => $freshChat]);
+                        }
+                    } catch (\Throwable $error) {
+                        error_log('Telegram trigger mirror failed for chat ' . $chatId . ' (' . get_class($error) . ')');
                     }
-                    $chat = \erLhcoreClassModelChat::fetch($chatId, false);
-                    if ($chat) {
-                        self::messageAdded(['chat' => $chat, 'existing_chat_only' => true]);
-                    }
-                } catch (\Throwable $error) {
-                    error_log('Telegram consent mirror failed for chat ' . $chatId . ' (' . get_class($error) . ')');
-                }
-            });
+                });
+            } elseif (!$existingOnly) {
+                self::$deferredTriggerChats[$chatId] = false;
+            }
             return;
         }
 

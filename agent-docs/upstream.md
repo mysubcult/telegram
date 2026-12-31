@@ -33,6 +33,10 @@
   `mod-production` contains all of `origin/master`. Upstream's `Debug` trigger is active (posts HTTP errors as a system note);
   ours stays off — non-200/403 delivery errors go to bot triggers 2172 (TG) / 2173 (MAX) as a bot note seen in the topic.
 
+- 31.12.2026: #110 (`fix/defer-trigger-click-forwarding`) — defer `TelegramLiveHelperChatOperator::triggerClicked()`
+  Telegram API calls to `register_shutdown_function()` during `genericbot/buttonclicked` and `webhooks/incoming`
+  (deduplicated per chat ID; already in `mod-production`, `44a1a9d`).
+
 ## What the author rejected (do not re-propose)
 
 - Things the bot builder can do (triggers, chat status, accepting a chat on a command, answering callback queries:

@@ -43,7 +43,7 @@ is served on the next request (opcache validates timestamps), there is no build 
 | Path | What |
 |---|---|
 | `bootstrap/bootstrap.php` | Extension class, autoload (`LiveHelperChatExtension\lhctelegram\…` → file path), reply/quote helpers |
-| `providers/TelegramLiveHelperChatOperator.php` | Operator flow: listeners (`registerListeners`), topic message id mapping, locks. Every chat message goes into its topic through `forwardMessageToTopic()` (text or files, failed files as links, deleted topic re-created); chat text is raw in LHC — escape it (`escapeTelegramHtml`, `formatTopicLine`) before Telegram HTML |
+| `providers/TelegramLiveHelperChatOperator.php` | Operator flow: listeners (`registerListeners`), topic message id mapping, locks. Every chat message goes into its topic through `forwardMessageToTopic()` (text or files, failed files as links, deleted topic re-created); chat text is raw in LHC — escape it (`escapeTelegramHtml`, `formatTopicLine`) before Telegram HTML. `triggerClicked()` defers operator-topic mirroring to `register_shutdown_function()` during `genericbot/buttonclicked` and `webhooks/incoming` (deduplicated per chat ID) so visitor clicks do not wait on Telegram API calls |
 | `TelegramLiveHelperChatOperator::buildChatCard()` | First message of a new chat topic: department, visitor (name, @username, phone, messenger language from `lh_chat_incoming.payload` — shown only when not the site language; Telegram name links to `tg://user?id` without a username), location from the LHC MaxMind City mmdb (`formatChatLocation`: names in the default site access language, city only with accuracy radius < 200 km, then region) + IP, page. The mmdb is refreshed monthly by `/root/lhc-geoip-update.sh` (cron `/etc/cron.d/lhc-geoip`) |
 | `providers/TelegramApiClient.php` | Guzzle client for every Bot API call (installed in `bootstrap.php` `run()`): waits and repeats on `429` (retry_after ≤ 10 s, 2 retries). For operator text, new topics and wholly rejected chat cards, a remaining 429 is deferred in Redis until retry_after; chat.workflow resumes the topic from its saved cursor. The client logs refused calls to `lh_audits` (category `telegram_api_error`, no token) |
 | `providers/TelegramIncomingRichMessage.php` | Private Telegram messages and edits with `rich_message.blocks` go through the native text parser. The webhook template reads scalar paths, so the listener joins nested text and captions before matching. Embedded media is labelled in the text. |
@@ -76,7 +76,8 @@ there is not forwarded again (`isTopicMessageAlreadySent`) — that is how opera
 
 - Back up before touching live data: `/root/lhc-production-backups/<what>-<date>/`.
 - Resque workers keep settings and loaded classes in memory: after changing `settings.ini.php` or code used by a
-  job, run `systemctl restart lhc-resque`.
+  job, run `systemctl restart lhc-resque lhc-resque-webhooks` (`lhc-resque-webhooks` runs 3 dedicated `BLOCKING=1`
+  workers for `lhc_rest_webhook`; `lhc-resque` runs 4 `BLOCKING=1` workers for all other queues).
 - Operator topic delivery retains the last acknowledged message cursor on transport failures. A cURL DNS failure
   (6) or connection refusal (7) defers the drain for at least 60 seconds via `TelegramTopicRetry`; the workflow
   can recover even if the chat is quiet. Timeouts (28) and unknown outcomes are not automatically replayed,
